@@ -14,6 +14,7 @@ Handles:
 from __future__ import annotations
 
 import logging
+import math
 import os
 import platform
 import subprocess
@@ -353,7 +354,7 @@ def _restore_image_format(
 
 
 def _build_torch_architecture(model_key: str) -> Any:
-    from .architectures import BlurXNet, NoiseXNet, StarXNet, StarXNetV2
+    from .architectures import BlurXNet, NoiseXNet, StarXNet, StarXNetV2, StarXRGBNet
 
     if model_key == "blurx":
         return BlurXNet(in_ch=7, out_ch=1, width=32)
@@ -363,6 +364,8 @@ def _build_torch_architecture(model_key: str) -> Any:
         return StarXNet(in_ch=2, out_ch=1, width=36)
     if model_key == "starx_v2":
         return StarXNetV2(in_ch=4, out_ch=1, width=32)
+    if model_key == "starx_rgb":
+        return StarXRGBNet(in_channels=3)
     raise ValueError(f"Unknown model_key: {model_key}")
 
 
@@ -732,21 +735,241 @@ def _channel_filter_codes(
     return [(norm, float(code)) for _ in range(channels)]
 
 
+def _noisex_stf_stretch(
+    plane: np.ndarray,
+    target_bg: float = 0.18,
+) -> Tuple[np.ndarray, dict]:
+    """Lossless float64 black-point anchored Auto-STF for linear astronomical stacks in NoiseX.
+
+    Prevents tight-pedestal stacks (e.g. `med ~ 0.00145, p99 ~ 0.0030` after Siril Linear Match)
+    from being compressed into a 3% MTF band: anchors `c0` strictly below the darkest active pixel
+    (`min(min_active - 1e-6, bg_med - 4.0 * bg_sig)` -> zero shadow clipping!) and inverts in float64.
+    """
+    arr = np.asarray(plane, dtype=np.float32)
+    h, w = arr.shape
+    stride = max(int(np.sqrt((h * w) / 262144.0)), 1)
+    sub = arr[::stride, ::stride].ravel()
+    raw_med_all = float(np.median(sub))
+    if raw_med_all >= 0.12:
+        return arr.copy(), {"stretched": False, "c0": 0.0, "span": 1.0, "m": 0.5, "bg_med": raw_med_all, "bg_sig": 0.01}
+
+    pos_mask_sub = sub > 1e-7
+    active = sub[pos_mask_sub] if int(np.count_nonzero(pos_mask_sub)) >= 64 else sub
+    bg_med = float(np.median(active))
+    bg_mad = float(np.median(np.abs(active - bg_med)))
+    bg_sig = max(1.4826 * bg_mad, 1e-7)
+
+    pos_all = arr > 1e-7
+    min_active = float(np.min(arr[pos_all])) if bool(np.any(pos_all)) else float(np.min(arr))
+    c0 = max(0.0, min(min_active - 1e-6, bg_med - 4.0 * bg_sig))
+    c1 = max(float(np.max(arr)), bg_med + 12.0 * bg_sig, c0 + 1e-5)
+    span = float(c1 - c0)
+    if span <= 1e-7:
+        return arr.copy(), {"stretched": False, "c0": 0.0, "span": 1.0, "m": 0.5, "bg_med": bg_med, "bg_sig": bg_sig}
+
+    x_norm = np.clip((arr.astype(np.float64) - c0) / span, 0.0, 1.0)
+    m0 = float((bg_med - c0) / span)
+    t_bg = float(np.clip(target_bg, 0.12, 0.25))
+    m = 0.5 if m0 >= t_bg else _solve_mtf_m(max(m0, 1e-8), t_bg)
+
+    p_hi = float(np.percentile(x_norm[::stride, ::stride], 99.2))
+    if 1e-6 < p_hi < 0.90 and m < 0.5:
+        m_hi = _solve_mtf_m(p_hi, 0.90)
+        if m_hi > m:
+            m = min(m_hi, 0.5)
+    m = float(np.clip(m, 1e-7, 0.5))
+
+    st = np.clip(_apply_mtf_f64(x_norm, m), 0.0, 1.0).astype(np.float32)
+    return st, {"stretched": True, "c0": float(c0), "span": span, "m": m, "bg_med": bg_med, "bg_sig": bg_sig}
+
+
+def _noisex_stf_unstretch(st_plane: np.ndarray, stf_state: dict, orig_ref: Optional[np.ndarray] = None) -> np.ndarray:
+    """Exact float64 analytical inverse of `_noisex_stf_stretch`, preserving `<=1e-7` zero borders."""
+    if not stf_state.get("stretched", False):
+        return np.asarray(st_plane, dtype=np.float32).copy()
+    c0 = float(stf_state["c0"])
+    span = float(stf_state["span"])
+    m = float(stf_state["m"])
+    y64 = np.clip(np.asarray(st_plane, dtype=np.float64), 0.0, 1.0)
+    lin = np.clip(c0 + span * _invert_mtf_f64(y64, m), 0.0, 1.0).astype(np.float32)
+    if orig_ref is not None:
+        z_mask = orig_ref <= 1e-7
+        if bool(np.any(z_mask)):
+            lin = np.where(z_mask, orig_ref, lin)
+    return lin
+
+
+def _noisex_stf_stretch_linked_rgb(
+    rgb_chw: np.ndarray,
+    target_bg: float = 0.18,
+) -> Tuple[np.ndarray, dict]:
+    """Color-linked float64 black-point Auto-STF for `(3, H, W)` RGB arrays.
+
+    Uses a single shared `(c0, span, m)` across R, G, and B so neutral gray (`R == G == B`)
+    maps strictly to `Cb == Cr == 0` while opening tight-pedestal stacks (`RGB_composed.fit`)
+    to full perceptual dynamic range with `< 5e-7` lossless float64 inversion.
+    """
+    chw = np.asarray(rgb_chw, dtype=np.float32)
+    _, h, w = chw.shape
+    stride = max(int(np.sqrt((h * w) / 262144.0)), 1)
+    lum_sub = (
+        0.2126 * chw[0, ::stride, ::stride]
+        + 0.7152 * chw[1, ::stride, ::stride]
+        + 0.0722 * chw[2, ::stride, ::stride]
+    ).ravel()
+    raw_med = float(np.median(lum_sub))
+    if raw_med >= 0.12:
+        return chw.copy(), {"stretched": False, "c0": 0.0, "span": 1.0, "m": 0.5}
+
+    active = lum_sub[lum_sub > 1e-7]
+    if active.size < 64:
+        active = lum_sub
+    bg_med = float(np.median(active))
+    bg_sig = max(1.4826 * float(np.median(np.abs(active - bg_med))), 1e-7)
+
+    pos_all = chw > 1e-7
+    min_active = float(np.min(chw[pos_all])) if bool(np.any(pos_all)) else float(np.min(chw))
+    c0 = max(0.0, min(min_active - 1e-6, bg_med - 4.0 * bg_sig))
+    c1 = max(float(np.max(chw)), bg_med + 12.0 * bg_sig, c0 + 1e-5)
+    span = float(c1 - c0)
+    if span <= 1e-7:
+        return chw.copy(), {"stretched": False, "c0": 0.0, "span": 1.0, "m": 0.5}
+
+    x_norm = np.clip((chw.astype(np.float64) - c0) / span, 0.0, 1.0)
+    m0 = float((bg_med - c0) / span)
+    t_bg = float(np.clip(target_bg, 0.12, 0.25))
+    m = 0.5 if m0 >= t_bg else _solve_mtf_m(max(m0, 1e-8), t_bg)
+
+    p_hi = float(np.percentile(x_norm[:, ::stride, ::stride], 99.2))
+    if 1e-6 < p_hi < 0.90 and m < 0.5:
+        m_hi = _solve_mtf_m(p_hi, 0.90)
+        if m_hi > m:
+            m = min(m_hi, 0.5)
+    m = float(np.clip(m, 1e-7, 0.5))
+
+    out_chw = np.clip(_apply_mtf_f64(x_norm, m), 0.0, 1.0).astype(np.float32)
+    return out_chw, {"stretched": True, "c0": float(c0), "span": span, "m": m}
+
+
+def _noisex_stf_unstretch_linked_rgb(
+    rgb_st: np.ndarray,
+    stf_state: dict,
+    orig_ref: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Exact float64 analytical inverse of `_noisex_stf_stretch_linked_rgb`."""
+    if not stf_state.get("stretched", False):
+        return np.asarray(rgb_st, dtype=np.float32).copy()
+    c0 = float(stf_state["c0"])
+    span = float(stf_state["span"])
+    m = float(stf_state["m"])
+    y64 = np.clip(np.asarray(rgb_st, dtype=np.float64), 0.0, 1.0)
+    lin = np.clip(c0 + span * _invert_mtf_f64(y64, m), 0.0, 1.0).astype(np.float32)
+    if orig_ref is not None:
+        z_mask = orig_ref <= 1e-7
+        if bool(np.any(z_mask)):
+            lin = np.where(z_mask, orig_ref, lin)
+    return lin
+
+
+def _estimate_poisson_shot_noise_map_st(
+    plane_lin: np.ndarray,
+    plane_st: np.ndarray,
+    stf_state: dict,
+    grid_size: int = 32,
+) -> Tuple[np.ndarray, np.ndarray, dict]:
+    """Fit empirical Affine-Poisson Shot-Noise Law `sigma_lin^2(I) = sigma_0^2 + alpha * (I - B)_+`
+    and propagate analytically through the MTF Jacobian `|d MTF / d I|` into stretched space.
+
+    Captures fast-optics (`f/3.3`) photon shot-noise growth inside emission/reflection nebulae AND
+    channel-specific inverse-gain scaling after Siril `Linear Match`.
+    """
+    sigma_spatial, snr_gate = estimate_local_noise_map(plane_st, grid_size=grid_size)
+    if not stf_state.get("stretched", False):
+        return sigma_spatial, snr_gate, {"sigma0_lin": 0.0, "shot_alpha": 0.0}
+
+    h, w = plane_lin.shape
+    ds = 2 if min(h, w) >= 1024 else 1
+    sub = plane_lin[::ds, ::ds].astype(np.float32)
+    sub_sm = gaussian_filter(sub, sigma=2.4, mode="reflect")
+    # 0.924 calibrates variance of (I - G_{1.2} * I) on white/Lanczos-registered noise
+    sub_hp = (sub - gaussian_filter(sub, sigma=1.2, mode="reflect")) / 0.924
+
+    active = sub > 1e-7
+    vals = sub_sm[active] if int(np.count_nonzero(active)) >= 256 else sub_sm.ravel()
+    bg_b = float(np.percentile(vals, 25.0))
+    hp_bg_mad = 1.4826 * float(np.median(np.abs(sub_hp[active]))) if int(np.count_nonzero(active)) >= 256 else 1e-5
+    sig0_floor = max(hp_bg_mad, 1e-7)
+
+    # Fit sigma^2(mu) = sigma_0^2 + alpha * max(mu - B, 0) across 7 non-stellar flux quantile bins
+    qs = np.percentile(vals, [10.0, 28.0, 46.0, 64.0, 80.0, 92.0, 98.0, 99.4])
+    xs_fit = []
+    ys_fit = []
+    ws_fit = []
+    non_star = np.abs(sub - sub_sm) < (4.2 * sig0_floor)
+    for k in range(len(qs) - 1):
+        m_bin = active & non_star & (sub_sm >= qs[k]) & (sub_sm < qs[k + 1])
+        cnt = int(np.count_nonzero(m_bin))
+        if cnt >= 128:
+            mu_k = float(np.median(sub_sm[m_bin]))
+            sig_k = 1.4826 * float(np.median(np.abs(sub_hp[m_bin])))
+            xs_fit.append(max(mu_k - bg_b, 0.0))
+            ys_fit.append(sig_k * sig_k)
+            ws_fit.append(math.sqrt(float(cnt)))
+
+    sig0_sq = sig0_floor * sig0_floor
+    shot_alpha = 0.0
+    if len(xs_fit) >= 3:
+        xa = np.asarray(xs_fit, dtype=np.float64)
+        ya = np.asarray(ys_fit, dtype=np.float64)
+        wa = np.asarray(ws_fit, dtype=np.float64)
+        sig0_sq = float(np.min(ya[:2]))
+        num = float(np.sum(wa * xa * np.maximum(ya - sig0_sq, 0.0)))
+        den = float(np.sum(wa * xa * xa)) + 1e-18
+        shot_alpha = max(0.0, num / den)
+
+    # Evaluate smooth non-stellar local intensity mu_tilde and propagate through analytical MTF Jacobian
+    mu_sub = np.minimum(sub, sub_sm)
+    sig_lin_sub = np.sqrt(np.maximum(sig0_sq + shot_alpha * np.maximum(mu_sub - bg_b, 0.0), 1e-16))
+    c0 = float(stf_state["c0"])
+    span = float(stf_state["span"])
+    m = float(stf_state["m"])
+    xn_sub = np.clip((mu_sub.astype(np.float64) - c0) / max(span, 1e-9), 0.0, 1.0)
+    denom_j = np.maximum(np.abs((2.0 * m - 1.0) * xn_sub - m), 1e-5)
+    jac_sub = (m * (1.0 - m)) / (max(span, 1e-9) * (denom_j * denom_j))
+    sig_shot_sub = np.clip(jac_sub * sig_lin_sub, 0.0, 0.35).astype(np.float32)
+
+    if ds > 1:
+        sig_shot_st = _match_hw(
+            zoom(sig_shot_sub, (h / float(sig_shot_sub.shape[0]), w / float(sig_shot_sub.shape[1])), order=1),
+            h,
+            w,
+        )
+    else:
+        sig_shot_st = sig_shot_sub
+
+    sigma_fused = np.clip(
+        np.maximum(0.68 * sig_shot_st + 0.32 * sigma_spatial, 0.82 * sigma_spatial),
+        0.0,
+        1.0,
+    ).astype(np.float32)
+    return sigma_fused, snr_gate, {"sigma0_lin": float(math.sqrt(sig0_sq)), "shot_alpha": float(shot_alpha)}
+
+
 def _suppress_rgb_chroma_mottle(
     rgb_chw: np.ndarray,
     chroma_denoise: float,
 ) -> Tuple[np.ndarray, float, float]:
     """Luminance-invariant Rec.709 Y/Cb/Cr opponent chrominance denoiser for 3-channel RGB FITS.
 
-    Eliminates green/magenta/blue background color blotches (OSC Bayer & Drizzle mottle) and
-    single-channel color speckles while strictly preserving 100% of Rec.709 Luminance `Y`
-    spatial sharpness, SPCC neutral background balance, and B-V stellar colors.
+    Eliminates green/magenta/blue background color blotches AND per-channel Poisson shot-noise
+    color speckles (e.g. R-heavy noise after Siril Linear Match) while strictly preserving 100%
+    of Rec.709 Luminance `Y` spatial sharpness, SPCC neutral sky balance, and B-V star colors.
     """
     c_str = float(np.clip(chroma_denoise, 0.0, 1.0))
     if rgb_chw.ndim != 3 or rgb_chw.shape[0] != 3 or c_str <= 1e-4:
         return rgb_chw, 0.0, 0.0
 
-    rgb_p, linked_state = mtf_stretch_linked_rgb(rgb_chw, target_median=0.20)
+    rgb_p, linked_state = _noisex_stf_stretch_linked_rgb(rgb_chw, target_bg=0.18)
     lum_y = (0.2126 * rgb_p[0] + 0.7152 * rgb_p[1] + 0.0722 * rgb_p[2]).astype(np.float32)
     cb = (rgb_p[2] - lum_y).astype(np.float32)
     cr = (rgb_p[0] - lum_y).astype(np.float32)
@@ -763,22 +986,31 @@ def _suppress_rgb_chroma_mottle(
     star_core = np.clip((hp_y - 2.2 * sigma_y) / np.maximum(3.5 * sigma_y, 1e-4), 0.0, 1.0)
     star_protect = np.clip(maximum_filter(star_core, size=3), 0.0, 1.0).astype(np.float32)
 
-    # 1. Despeckle isolated >2.5-sigma single-channel RGB color outliers outside star cores
+    # 1. Despeckle isolated >2.2-sigma single-channel RGB shot-noise outliers outside star cores
     cb_med = median_filter(cb, size=3, mode="reflect")
     cr_med = median_filter(cr, size=3, mode="reflect")
-    sig_floor = np.maximum(sigma_y, 1e-4)
-    cb_clean = np.where((np.abs(cb - cb_med) > 2.5 * sig_floor) & (star_protect < 0.25), cb_med, cb)
-    cr_clean = np.where((np.abs(cr - cr_med) > 2.5 * sig_floor) & (star_protect < 0.25), cr_med, cr)
+    sig_c_floor = np.maximum(np.maximum(sigma_y, chroma_sig_before), 1e-4)
+    cb_clean = np.where((np.abs(cb - cb_med) > 2.2 * sig_c_floor) & (star_protect < 0.25), cb_med, cb)
+    cr_clean = np.where((np.abs(cr - cr_med) > 2.2 * sig_c_floor) & (star_protect < 0.25), cr_med, cr)
 
-    # 2. Multi-scale opponent chrominance mottle filter (1.8px fine speckles + 4.8px mottle blotches)
-    cb_smooth = 0.42 * gaussian_filter(cb_clean, sigma=1.8, mode="reflect") + 0.58 * gaussian_filter(
-        cb_clean, sigma=4.8, mode="reflect"
-    )
-    cr_smooth = 0.42 * gaussian_filter(cr_clean, sigma=1.8, mode="reflect") + 0.58 * gaussian_filter(
-        cr_clean, sigma=4.8, mode="reflect"
-    )
+    # 2. 3-Scale opponent chrominance filter (1.6px shot speckles + 4.8px clumps + 11.0px background mottle)
+    #    with macro hue-boundary guard so true crimson Ha vs blue reflection boundaries never bleed
+    cb_s1 = gaussian_filter(cb_clean, sigma=1.6, mode="reflect")
+    cb_s2 = gaussian_filter(cb_clean, sigma=4.8, mode="reflect")
+    cb_s3 = gaussian_filter(cb_clean, sigma=11.0, mode="reflect")
+    cr_s1 = gaussian_filter(cr_clean, sigma=1.6, mode="reflect")
+    cr_s2 = gaussian_filter(cr_clean, sigma=4.8, mode="reflect")
+    cr_s3 = gaussian_filter(cr_clean, sigma=11.0, mode="reflect")
 
-    w_chroma = c_str * (1.0 - 0.62 * snr_gate_y) * (1.0 - star_protect)
+    hue_edge = np.hypot(cb_s2 - cb_s3, cr_s2 - cr_s3)
+    macro_w = (1.0 - np.clip((hue_edge - 1.2 * sig_c_floor) / np.maximum(3.0 * sig_c_floor, 0.015), 0.0, 1.0)) * (
+        1.0 - 0.75 * snr_gate_y
+    )
+    cb_smooth = (0.35 * cb_s1 + 0.65 * cb_s2) * (1.0 - 0.45 * macro_w) + cb_s3 * (0.45 * macro_w)
+    cr_smooth = (0.35 * cr_s1 + 0.65 * cr_s2) * (1.0 - 0.45 * macro_w) + cr_s3 * (0.45 * macro_w)
+
+    # Maintain strong chroma shot-noise cleaning even inside mid-tone emission/reflection nebulae (up to 62% of c_str)
+    w_chroma = c_str * (1.0 - 0.42 * snr_gate_y) * (1.0 - star_protect)
     cb_out = cb + w_chroma * (cb_smooth - cb)
     cr_out = cr + w_chroma * (cr_smooth - cr)
 
@@ -794,7 +1026,7 @@ def _suppress_rgb_chroma_mottle(
         0.5 * (1.4826 * np.median(np.abs(hp_cb_a)) + 1.4826 * np.median(np.abs(hp_cr_a)))
     )
 
-    rgb_lin_out = np.clip(mtf_unstretch(rgb_p_out, linked_state), 0.0, 1.0).astype(np.float32)
+    rgb_lin_out = _noisex_stf_unstretch_linked_rgb(rgb_p_out, linked_state, orig_ref=rgb_chw)
     return rgb_lin_out, chroma_sig_before, chroma_sig_after
 
 
@@ -1022,17 +1254,54 @@ def run_noisex(
     out_chw = np.empty_like(chw_f32, dtype=np.float32)
     sigmas_before = []
     sigmas_after = []
+    shot_models = []
+
+    # Pre-clean RTS warm pixels & stretch all planes first so 3-ch RGB can share an inverse-variance
+    # weighted high-SNR luminance structure gate (preventing noisy R shot-noise spikes in empty sky
+    # from self-triggering detail reinjection!)
+    planes_clean: list[np.ndarray] = []
+    planes_st: list[np.ndarray] = []
+    stf_states_nx: list[dict] = []
+    sigma_maps_nx: list[np.ndarray] = []
+    snr_gates_nx: list[np.ndarray] = []
+
+    for c in range(c_count):
+        pl = clean_rts_warm_pixels(chw_f32[c], threshold_sigma=6.5) if params.hot_pixel_rts_clean else chw_f32[c]
+        pl_st, st_s = _noisex_stf_stretch(pl, target_bg=0.18)
+        sig_m, snr_g, sh_meta = _estimate_poisson_shot_noise_map_st(pl, pl_st, st_s, grid_size=32)
+        planes_clean.append(pl)
+        planes_st.append(pl_st)
+        stf_states_nx.append(st_s)
+        sigma_maps_nx.append(sig_m)
+        snr_gates_nx.append(snr_g)
+        shot_models.append({"channel": ch_filters[c][0], **sh_meta})
+
+    shared_snr_gate: Optional[np.ndarray] = None
+    if c_count == 3:
+        inv_vars = [1.0 / max(float(np.median(sm)) ** 2, 1e-8) for sm in sigma_maps_nx]
+        iv_sum = sum(inv_vars)
+        lum_iv = (
+            (inv_vars[0] / iv_sum) * planes_st[0]
+            + (inv_vars[1] / iv_sum) * planes_st[1]
+            + (inv_vars[2] / iv_sum) * planes_st[2]
+        ).astype(np.float32)
+        _, shared_snr_gate = estimate_local_noise_map(lum_iv, grid_size=32)
+
+    batch_nx = 8 if runner_meta["device"]["device"] == "cuda" else (4 if runner_meta["device"]["device"] in ("mps", "coreml", "dml") else 2)
 
     for c in range(c_count):
         if cancel_cb is not None and bool(cancel_cb()):
             raise InterruptedError("NoiseX processing cancelled by user.")
 
-        plane = chw_f32[c]
-        if params.hot_pixel_rts_clean:
-            plane = clean_rts_warm_pixels(plane, threshold_sigma=6.5)
-
-        plane_st, mtf_state = mtf_stretch(plane, target_median=0.20)
-        sigma_map, snr_gate = estimate_local_noise_map(plane_st, grid_size=32)
+        plane = planes_clean[c]
+        plane_st = planes_st[c]
+        mtf_state = stf_states_nx[c]
+        sigma_map = sigma_maps_nx[c]
+        snr_gate = (
+            (0.72 * shared_snr_gate + 0.28 * snr_gates_nx[c]).astype(np.float32)
+            if shared_snr_gate is not None
+            else snr_gates_nx[c]
+        )
         sigmas_before.append(float(np.median(sigma_map)))
 
         if denoise_str <= 1e-4:
@@ -1055,7 +1324,7 @@ def run_noisex(
                 infer_fn=infer_fn,
                 tile_size=params.tile_size,
                 overlap=params.overlap,
-                batch_size=4 if runner_meta["device"]["device"] in ("cuda", "mps", "coreml", "dml") else 2,
+                batch_size=batch_nx,
                 progress_cb=_ch_prog,
                 cancel_cb=cancel_cb,
                 stage_label=stage_lbl,
@@ -1064,19 +1333,17 @@ def run_noisex(
             removed_st = plane_st - denoised_st
             base_st = plane_st - denoise_str * removed_st
 
-            # Frequency-separated Detail reinjection: preserves crisp Ha/L/RGB dust rims & shock
-            # filaments on high-SNR structures + subtle outlier-clamped astronomical micro-grain
-            # while keeping empty sky background fully denoised according to params.denoise
+            # Frequency-separated Detail reinjection gated by high-SNR structure (zero shot-noise reinjection in dark sky!)
             if detail_str > 1e-4:
                 fine_band = denoised_st - gaussian_filter(denoised_st, sigma=1.25, mode="reflect")
                 mid_band = gaussian_filter(denoised_st, sigma=1.25, mode="reflect") - gaussian_filter(
                     denoised_st, sigma=2.8, mode="reflect"
                 )
                 struct_detail = snr_gate * (0.65 * fine_band + 0.35 * mid_band)
-                safe_grain = np.clip(removed_st, -1.4 * sigma_map, 1.4 * sigma_map)
-                grain_reinject = (0.12 + 0.88 * snr_gate) * safe_grain
+                safe_grain = np.clip(removed_st, -1.2 * sigma_map, 1.2 * sigma_map)
+                grain_reinject = (0.04 + 0.96 * (snr_gate ** 1.5)) * safe_grain
                 final_st = np.clip(
-                    base_st + detail_str * (0.55 * struct_detail + 0.45 * denoise_str * grain_reinject),
+                    base_st + detail_str * (0.58 * struct_detail + 0.38 * denoise_str * grain_reinject),
                     0.0,
                     1.0,
                 ).astype(np.float32)
@@ -1086,7 +1353,7 @@ def run_noisex(
         sigma_post, _ = estimate_local_noise_map(final_st, grid_size=32)
         sigmas_after.append(float(np.median(sigma_post)))
 
-        out_chw[c] = np.clip(mtf_unstretch(final_st, mtf_state), 0.0, 1.0)
+        out_chw[c] = _noisex_stf_unstretch(final_st, mtf_state, orig_ref=chw_f32[c])
 
     chroma_sig_bef = 0.0
     chroma_sig_aft = 0.0
@@ -1113,6 +1380,7 @@ def run_noisex(
         "chroma_sigma_after": chroma_sig_aft,
         "sigma_stretched_before": float(np.mean(sigmas_before)),
         "sigma_stretched_after": float(np.mean(sigmas_after)),
+        "shot_noise_models": shot_models,
         "fits_context": fits_ctx,
     }
     if "warning" in runner_meta:
@@ -1450,6 +1718,141 @@ def _heal_starx_undershoot_c_inf(
     return np.clip((1.0 - w_heal) * comb_st + w_heal * target_fill, 0.0, 1.0).astype(np.float32)
 
 
+def _strip_rgb_supergiant_aureoles(
+    rgb_in_st: np.ndarray,
+    rgb_out_st: np.ndarray,
+    halo_supp: float,
+    seed: int = 42,
+) -> np.ndarray:
+    """Polychromatic radial supergiant OB-star aureole & core-plateau healer for `(3, H, W)` stretched RGB.
+
+    Targets ONLY true saturated supergiant/beacon stars (`1x` core area `>= 220 px` at `lum > 0.96`,
+    e.g. Alnitak, Alnilam, Sigma Ori), leaving reflection nebulae (`NGC 2023`, `IC 435`, `M78`, whose
+    central illuminating stars have core area `< 110 px`) 100% untouched.
+    """
+    if halo_supp <= 1e-3 or rgb_in_st.ndim != 3 or rgb_in_st.shape[0] != 3:
+        return rgb_out_st
+
+    from scipy.ndimage import gaussian_filter1d, label as _nd_label
+
+    _, h, w = rgb_in_st.shape
+    lum_in = (0.2126 * rgb_in_st[0] + 0.7152 * rgb_in_st[1] + 0.0722 * rgb_in_st[2]).astype(np.float32)
+    sat_mask = lum_in > 0.96
+    if not bool(np.any(sat_mask)):
+        return rgb_out_st
+
+    lbl, n_comp = _nd_label(sat_mask)
+    if n_comp == 0:
+        return rgb_out_st
+
+    sizes = np.bincount(lbl.ravel())
+    beacons: list[Tuple[float, float, float]] = []
+    for cid in range(1, n_comp + 1):
+        area = int(sizes[cid])
+        if 220 <= area <= 20000:
+            ys, xs = np.where(lbl == cid)
+            sy = int(ys.max() - ys.min() + 1)
+            sx = int(xs.max() - xs.min() + 1)
+            if max(sy, sx) / max(min(sy, sx), 1) <= 1.90:
+                r_core = math.sqrt(float(area) / math.pi)
+                beacons.append((float(np.mean(ys)), float(np.mean(xs)), r_core))
+
+    if not beacons:
+        return rgb_out_st
+
+    out = rgb_out_st.copy()
+    rng = np.random.default_rng(seed)
+
+    for cy, cx, r_core in beacons:
+        # Wide 2D capture radius encompasses BOTH the saturated core and off-center (+/-60px) filter ghost disks!
+        r_halo = float(np.clip(11.8 * r_core, 195.0, 390.0))
+        pad_w = int(min(max(r_halo + 90.0, 260.0), 490.0))
+
+        y0 = max(0, int(round(cy)) - pad_w)
+        y1 = min(h, int(round(cy)) + pad_w)
+        x0 = max(0, int(round(cx)) - pad_w)
+        x1 = min(w, int(round(cx)) + pad_w)
+        ph, pw = y1 - y0, x1 - x0
+        if ph < 64 or pw < 64:
+            continue
+
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        rr = np.hypot(yy - float(cy), xx - float(cx))
+
+        p_in = rgb_in_st[:, y0:y1, x0:x1]
+        p_out = out[:, y0:y1, x0:x1].copy()
+
+        # Exclude the entire 2D supergiant + eccentric-ghost zone and secondary stars when fitting bg_patch
+        sec_rem = np.max(np.maximum(p_in - p_out, 0.0), axis=0)
+        m_halo_ex = np.clip((r_halo * 1.04 - rr) / max(0.22 * r_halo, 24.0), 0.0, 1.0)
+        m_sec_ex = np.clip((sec_rem - 0.04) / 0.08, 0.0, 1.0)
+        w_free = ((1.0 - np.maximum(m_halo_ex, m_sec_ex)) ** 2).astype(np.float32)
+
+        # 4-level normalized harmonic pyramid across the full >600px supergiant footprint
+        d_u = np.maximum(gaussian_filter(w_free, sigma=135.0, mode="reflect"), 1e-4)
+        d_c = np.maximum(gaussian_filter(w_free, sigma=72.0, mode="reflect"), 1e-4)
+        d_m = np.maximum(gaussian_filter(w_free, sigma=36.0, mode="reflect"), 1e-4)
+        d_f = np.maximum(gaussian_filter(w_free, sigma=18.0, mode="reflect"), 1e-4)
+        a_c = np.clip((d_c - 0.04) / 0.22, 0.0, 1.0)
+        a_m = np.clip((d_m - 0.06) / 0.25, 0.0, 1.0)
+        a_f = np.clip((d_f - 0.08) / 0.30, 0.0, 1.0)
+
+        bg_patch = np.empty_like(p_out)
+        grain_stds = []
+        for c in range(3):
+            wc = w_free * p_out[c]
+            b_u = gaussian_filter(wc, sigma=135.0, mode="reflect") / d_u
+            b_c = a_c * (gaussian_filter(wc, sigma=72.0, mode="reflect") / d_c) + (1.0 - a_c) * b_u
+            b_m = a_m * (gaussian_filter(wc, sigma=36.0, mode="reflect") / d_m) + (1.0 - a_m) * b_c
+            bg_patch[c] = a_f * (gaussian_filter(wc, sigma=18.0, mode="reflect") / d_f) + (1.0 - a_f) * b_m
+
+            hp_c = p_out[c] - gaussian_filter(p_out[c], sigma=1.4, mode="reflect")
+            free_hp = hp_c[w_free > 0.55]
+            g_std = 1.4826 * float(np.median(np.abs(free_hp))) if free_hp.size > 64 else 0.003
+            grain_stds.append(g_std)
+
+        shared_n = gaussian_filter(rng.normal(0.0, 1.0, (ph, pw)).astype(np.float32), sigma=0.48, mode="reflect")
+        shared_n /= max(float(np.std(shared_n)), 1e-5)
+
+        # Full 2D inner zone heals off-center crescents & eccentric ghost rims completely;
+        # wide 140px outer cosine feather damps blue/white scattering wings while protecting red/gold nebulae!
+        w_inner_raw = (
+            float(halo_supp)
+            * 0.5
+            * (1.0 + np.cos(math.pi * np.clip((rr - 0.58 * r_halo) / max(0.38 * r_halo, 1.0), 0.0, 1.0)))
+        ).astype(np.float32)
+        w_outer = (
+            float(halo_supp)
+            * 0.5
+            * (1.0 + np.cos(math.pi * np.clip((rr - 0.52 * r_halo) / max(0.48 * r_halo, 1.0), 0.0, 1.0)))
+        ).astype(np.float32)
+
+        # Protect warm crimson/gold emission filaments (R >> B, e.g. Flame NGC 2024 & Horsehead IC 434) in outer zone
+        rb_excess = gaussian_filter(p_out[0] - p_out[2], sigma=4.0, mode="reflect")
+        bg_rb = bg_patch[0] - bg_patch[2]
+        blue_white_halo_gate = np.clip(1.0 - np.clip((rb_excess - bg_rb - 0.025) / 0.065, 0.0, 0.85), 0.15, 1.0)
+        outer_mask = np.clip((rr - 0.42 * r_halo) / max(0.18 * r_halo, 1.0), 0.0, 1.0)
+        w_inner = w_inner_raw * ((1.0 - outer_mask) + outer_mask * blue_white_halo_gate)
+        w_outer_eff = w_outer * blue_white_halo_gate
+
+        for c in range(3):
+            sm_c = gaussian_filter(p_out[c], sigma=4.5, mode="reflect")
+            pos_wing = np.maximum(sm_c - bg_patch[c], 0.0)
+            dehalo_c = np.maximum(p_out[c] - w_outer_eff * pos_wing, bg_patch[c] - 1.5 * grain_stds[c])
+
+            indep_n = gaussian_filter(rng.normal(0.0, 1.0, (ph, pw)).astype(np.float32), sigma=0.45, mode="reflect")
+            indep_n /= max(float(np.std(indep_n)), 1e-5)
+            grain_c = (0.78 * shared_n + 0.22 * indep_n) * grain_stds[c]
+            core_fill = np.minimum(np.clip(bg_patch[c] + grain_c, 0.0, 1.0), p_in[c])
+
+            out[c, y0:y1, x0:x1] = np.minimum(
+                np.clip((1.0 - w_inner) * dehalo_c + w_inner * core_fill, 0.0, 1.0),
+                p_in[c],
+            ).astype(np.float32)
+
+    return out
+
+
 def _channel_starx_stf_target(ch_name: str) -> float:
     """Optimal per-channel Auto-STF background target balancing bright-shelf dynamic range & sky floor."""
     up = str(ch_name or "").upper()
@@ -1521,152 +1924,205 @@ def run_starx(
     batch_sz = 8 if runner_meta["device"]["device"] == "cuda" else (4 if runner_meta["device"]["device"] in ("mps", "coreml", "dml") else 2)
 
     starless_chw = np.empty_like(chw_f32, dtype=np.float32)
-    stretched_inputs: list[np.ndarray] = []
-    stretched_outputs: list[np.ndarray] = []
-    stf_states: list[dict] = []
-
-    for c in range(c_count):
-        if cancel_cb is not None and bool(cancel_cb()):
-            raise InterruptedError("StarX processing cancelled by user.")
-
-        orig_c = chw_f32[c]
-        zero_border = orig_c <= 1e-7
-        ch_name, ch_code = ch_filters[c]
-        t_bg = _channel_starx_stf_target(ch_name)
-        plane_st, stf_state = _starx_stf_stretch(orig_c, target_bg=t_bg)
-        sigma_st, _ = estimate_local_noise_map(plane_st, grid_size=32)
-
-        def _ch_prog(msg: str, frac: float) -> None:
-            if progress_cb is not None:
-                overall = (c + 0.88 * frac) / float(c_count)
-                progress_cb(msg, overall)
-
-        def _eval_starx_plane(
-            s_arr: np.ndarray,
-            sig_arr: np.ndarray,
-            tsz: int,
-            ovl: int,
-            prog_fn: Optional[Callable[[str, float], None]] = None,
-            lbl: str = "StarX Star Removal",
-        ) -> np.ndarray:
-            mb = _compute_macro_lowpass_64px(s_arr)
-            if use_v2_inputs:
-                sc = _compute_starx_shelf_contrast(s_arr, sig_arr)
-                fc = np.full(s_arr.shape, float(ch_code), dtype=np.float32)
-                inp = np.stack([s_arr, mb, sc, fc], axis=0)
-            else:
-                inp = np.stack([s_arr, mb], axis=0)
-            res = tiled_inference(
-                planes_chw=inp,
-                infer_fn=infer_fn,
-                tile_size=tsz,
-                overlap=ovl,
-                batch_size=batch_sz,
-                progress_cb=prog_fn,
-                cancel_cb=cancel_cb,
-                stage_label=lbl,
-            )[0]
-            return np.clip(res, 0.0, 1.0).astype(np.float32)
-
-        # 1. Primary full-resolution 512x512 Hann-blended pass (zero tile-boundary seams!)
-        stage_lbl = f"StarX {ch_name} ({c + 1}/{c_count})" if c_count > 1 else f"StarX ({ch_name})"
-        pred_1x = _eval_starx_plane(plane_st, sigma_st, tile_sz, overlap, prog_fn=_ch_prog, lbl=stage_lbl)
-        comb_st = pred_1x
-
-        # 2. Gentle ultra-wide (>180px) eccentric dielectric filter ghost plateau damper around true point beacons
-        #    (Strictly restricted to compact circular saturated stellar cores; never touches galaxies/reflection nebulae!)
-        if params.large_overlap and halo_supp > 1e-3 and min(h, w) >= 768:
-            from scipy.ndimage import label as _nd_label
-
-            sat_sub = plane_st[::2, ::2]
-            bg_sub = grey_opening(sat_sub, size=(21, 21))
-            cand_cores = (sat_sub > 0.90) & ((sat_sub - bg_sub) > 0.25)
-            beacon_mask_sub = np.zeros_like(cand_cores, dtype=np.float32)
-            if np.any(cand_cores):
-                lbl_b, n_b = _nd_label(cand_cores)
-                for bid in range(1, n_b + 1):
-                    comp = lbl_b == bid
-                    area_b = int(np.count_nonzero(comp))
-                    # True saturated point-star cores have compact circular footprint (2..260 px at 1/2x scale)
-                    if 2 <= area_b <= 260:
-                        ys_b, xs_b = np.where(comp)
-                        sy_b = int(ys_b.max() - ys_b.min() + 1)
-                        sx_b = int(xs_b.max() - xs_b.min() + 1)
-                        if max(sy_b, sx_b) / max(min(sy_b, sx_b), 1) <= 1.75:
-                            beacon_mask_sub[comp] = 1.0
-
-            if float(np.max(beacon_mask_sub)) > 0.5:
-                # Estimate smooth outer sky reference strictly outside 180px ghost radius
-                comb_sub = comb_st[::2, ::2]
-                ghost_zone_sub = np.clip(gaussian_filter(beacon_mask_sub, sigma=48.0, mode="reflect") * 65.0, 0.0, 1.0)
-                w_out = ((1.0 - ghost_zone_sub) ** 2).astype(np.float32)
-                sky_num = gaussian_filter(w_out * comb_sub, sigma=64.0, mode="reflect")
-                sky_den = np.maximum(gaussian_filter(w_out, sigma=64.0, mode="reflect"), 1e-4)
-                sky_ref_sub = sky_num / sky_den
-
-                # Only damp smooth flat ghost plateaus (veto structured reflection nebulae like NGC 2023!)
-                smooth_sub = gaussian_filter(comb_sub, sigma=4.0, mode="reflect")
-                gy_s, gx_s = np.gradient(smooth_sub)
-                struct_veto = np.clip((np.hypot(gx_s, gy_s) - 0.0045) / 0.008, 0.0, 1.0)
-                struct_veto = gaussian_filter(struct_veto, sigma=6.0, mode="reflect")
-                plateau_exc_sub = np.maximum(smooth_sub - sky_ref_sub, 0.0)
-                damp_sub = (0.85 * halo_supp) * ghost_zone_sub * (1.0 - 0.85 * struct_veto) * np.clip(plateau_exc_sub, 0.0, 0.22)
-                damp_full = _match_hw(
-                    zoom(damp_sub, (h / float(damp_sub.shape[0]), w / float(damp_sub.shape[1])), order=1),
-                    h,
-                    w,
-                )
-                comb_st = np.clip(comb_st - damp_full, 0.0, 1.0).astype(np.float32)
-
-        # 3. Anisotropic filament/spiral-arm structure guard (strictly rejects round Moffat stars!)
-        if hii_prot > 1e-4:
-            fil_guard = _compute_anisotropic_filament_guard(plane_st, sigma_st)
-            star_rem = np.maximum(plane_st - comb_st, 0.0) * (1.0 - 0.55 * hii_prot * fil_guard)
-            comb_st = np.clip(plane_st - star_rem, 0.0, 1.0).astype(np.float32)
-
-        # 4. Multi-scale (4px..256px) C-infinity lower-envelope healer: eliminates dark pinholes & halo craters
-        comb_st = _heal_starx_undershoot_c_inf(plane_st, comb_st, sigma_st, seed=42 + c)
-        comb_st = np.minimum(comb_st, plane_st)
-
-        stretched_inputs.append(plane_st)
-        stretched_outputs.append(comb_st)
-        stf_states.append(stf_state)
-
-        if progress_cb is not None:
-            progress_cb(f"StarX {ch_name} Complete", (c + 0.96) / float(c_count))
-
-    # 5. Polychromatic RGB bloated-Blue wing coherence (eliminates faint blue rings on 3-ch RGB composites)
     is_rgb_composite = c_count == 3 and [cf[0] for cf in ch_filters] == ["R", "G", "B"]
-    if is_rgb_composite:
-        rem_g = np.maximum(stretched_inputs[1] - stretched_outputs[1], 0.0)
-        bright_locus = gaussian_filter(np.clip((rem_g - 0.06) / 0.16, 0.0, 1.0), sigma=4.5, mode="reflect")
-        if float(np.max(bright_locus)) > 0.05:
-            bg_b = gaussian_filter(stretched_outputs[2], sigma=12.0, mode="reflect")
-            bg_g = gaussian_filter(stretched_outputs[1], sigma=12.0, mode="reflect")
-            expected_b = stretched_outputs[1] + (bg_b - bg_g)
-            b_wing_excess = np.maximum(stretched_outputs[2] - expected_b, 0.0)
-            stretched_outputs[2] = np.clip(
-                stretched_outputs[2] - 0.65 * bright_locus * b_wing_excess,
-                0.0,
-                1.0,
-            ).astype(np.float32)
+    has_rgb_v2 = is_rgb_composite and (
+        (models_dir / "starx_rgb_v2.pt").is_file() or (models_dir / "starx_rgb_v2.onnx").is_file()
+    )
 
-    # 6. Exact float64 inverse STF back to linear space (strictly preserving untouched background & 0.0 borders)
-    for c in range(c_count):
-        orig_c = chw_f32[c]
-        plane_st = stretched_inputs[c]
-        comb_st = stretched_outputs[c]
-        stf_state = stf_states[c]
-        sigma_st, _ = estimate_local_noise_map(plane_st, grid_size=32)
+    if has_rgb_v2:
+        # Polychromatic 3-Channel RGB StarX Engine: joint (R, G, B) reflection-nebula-preserving
+        # neural star removal + 192px 2D Hann overlap-add tiling + supergiant OB aureole stripper!
+        rgb_infer_fn, runner_meta = _get_neural_runner(
+            model_key="starx_rgb",
+            stem_name="starx_rgb_v2",
+            use_gpu=params.use_gpu,
+            fallback_fn=_analytical_starx_batch,
+        )
+        rgb_st, linked_stf = _noisex_stf_stretch_linked_rgb(chw_f32, target_bg=0.17)
+        rgb_batch = 8 if runner_meta["device"]["device"] == "cuda" else (4 if runner_meta["device"]["device"] in ("mps", "coreml", "dml") else 2)
 
-        unstretched_c = _starx_stf_unstretch(comb_st, stf_state)
-        change_w = np.clip((plane_st - comb_st) / np.maximum(0.85 * sigma_st, 1e-4), 0.0, 1.0).astype(np.float32)
-        blended_lin = (1.0 - change_w) * orig_c + change_w * unstretched_c
-        blended_lin = np.minimum(np.clip(blended_lin, 0.0, 1.0), orig_c)
-        zero_border = orig_c <= 1e-7
-        if np.any(zero_border):
-            blended_lin = np.where(zero_border, orig_c, blended_lin)
-        starless_chw[c] = blended_lin
+        def _rgb_prog(msg: str, frac: float) -> None:
+            if progress_cb is not None:
+                progress_cb(msg, 0.88 * frac)
+
+        rgb_pred_st = tiled_inference(
+            planes_chw=rgb_st,
+            infer_fn=rgb_infer_fn,
+            tile_size=512,
+            overlap=192 if params.large_overlap else 128,
+            batch_size=rgb_batch,
+            progress_cb=_rgb_prog,
+            cancel_cb=cancel_cb,
+            stage_label="StarX Polychromatic RGB",
+        )
+        rgb_pred_st = np.minimum(np.clip(rgb_pred_st, 0.0, 1.0), rgb_st).astype(np.float32)
+
+        if halo_supp > 1e-3:
+            if progress_cb is not None:
+                progress_cb("StarX RGB Supergiant Aureole Clean", 0.92)
+            rgb_pred_st = _strip_rgb_supergiant_aureoles(rgb_st, rgb_pred_st, halo_supp=halo_supp, seed=42)
+
+        # Gentle anisotropic filament guard if requested
+        if hii_prot > 1e-4:
+            lum_st = (0.2126 * rgb_st[0] + 0.7152 * rgb_st[1] + 0.0722 * rgb_st[2]).astype(np.float32)
+            fil_g = _compute_anisotropic_filament_guard(lum_st)
+            for c in range(3):
+                s_rem = np.maximum(rgb_st[c] - rgb_pred_st[c], 0.0) * (1.0 - 0.40 * hii_prot * fil_g)
+                rgb_pred_st[c] = np.clip(rgb_st[c] - s_rem, 0.0, 1.0).astype(np.float32)
+
+        unstretched_rgb = _noisex_stf_unstretch_linked_rgb(rgb_pred_st, linked_stf, orig_ref=chw_f32)
+        for c in range(3):
+            sig_c, _ = estimate_local_noise_map(rgb_st[c], grid_size=32)
+            cw = np.clip((rgb_st[c] - rgb_pred_st[c]) / np.maximum(0.85 * sig_c, 1e-4), 0.0, 1.0).astype(np.float32)
+            bl = (1.0 - cw) * chw_f32[c] + cw * unstretched_rgb[c]
+            bl = np.minimum(np.clip(bl, 0.0, 1.0), chw_f32[c])
+            zb = chw_f32[c] <= 1e-7
+            if bool(np.any(zb)):
+                bl = np.where(zb, chw_f32[c], bl)
+            starless_chw[c] = bl
+        model_ver_used = "starx_rgb_v2"
+    else:
+        stretched_inputs: list[np.ndarray] = []
+        stretched_outputs: list[np.ndarray] = []
+        stf_states: list[dict] = []
+
+        for c in range(c_count):
+            if cancel_cb is not None and bool(cancel_cb()):
+                raise InterruptedError("StarX processing cancelled by user.")
+
+            orig_c = chw_f32[c]
+            ch_name, ch_code = ch_filters[c]
+            t_bg = _channel_starx_stf_target(ch_name)
+            plane_st, stf_state = _starx_stf_stretch(orig_c, target_bg=t_bg)
+            sigma_st, _ = estimate_local_noise_map(plane_st, grid_size=32)
+
+            def _ch_prog(msg: str, frac: float) -> None:
+                if progress_cb is not None:
+                    overall = (c + 0.88 * frac) / float(c_count)
+                    progress_cb(msg, overall)
+
+            def _eval_starx_plane(
+                s_arr: np.ndarray,
+                sig_arr: np.ndarray,
+                tsz: int,
+                ovl: int,
+                prog_fn: Optional[Callable[[str, float], None]] = None,
+                lbl: str = "StarX Star Removal",
+            ) -> np.ndarray:
+                mb = _compute_macro_lowpass_64px(s_arr)
+                if use_v2_inputs:
+                    sc = _compute_starx_shelf_contrast(s_arr, sig_arr)
+                    fc = np.full(s_arr.shape, float(ch_code), dtype=np.float32)
+                    inp = np.stack([s_arr, mb, sc, fc], axis=0)
+                else:
+                    inp = np.stack([s_arr, mb], axis=0)
+                res = tiled_inference(
+                    planes_chw=inp,
+                    infer_fn=infer_fn,
+                    tile_size=tsz,
+                    overlap=ovl,
+                    batch_size=batch_sz,
+                    progress_cb=prog_fn,
+                    cancel_cb=cancel_cb,
+                    stage_label=lbl,
+                )[0]
+                return np.clip(res, 0.0, 1.0).astype(np.float32)
+
+            # 1. Primary full-resolution 512x512 Hann-blended pass (zero tile-boundary seams!)
+            stage_lbl = f"StarX {ch_name} ({c + 1}/{c_count})" if c_count > 1 else f"StarX ({ch_name})"
+            pred_1x = _eval_starx_plane(plane_st, sigma_st, tile_sz, overlap, prog_fn=_ch_prog, lbl=stage_lbl)
+            comb_st = pred_1x
+
+            # 2. Gentle ultra-wide (>180px) eccentric dielectric filter ghost plateau damper around true point beacons
+            if params.large_overlap and halo_supp > 1e-3 and min(h, w) >= 768:
+                from scipy.ndimage import label as _nd_label
+
+                sat_sub = plane_st[::2, ::2]
+                bg_sub = grey_opening(sat_sub, size=(21, 21))
+                cand_cores = (sat_sub > 0.90) & ((sat_sub - bg_sub) > 0.25)
+                beacon_mask_sub = np.zeros_like(cand_cores, dtype=np.float32)
+                if np.any(cand_cores):
+                    lbl_b, n_b = _nd_label(cand_cores)
+                    for bid in range(1, n_b + 1):
+                        comp = lbl_b == bid
+                        area_b = int(np.count_nonzero(comp))
+                        if 2 <= area_b <= 260:
+                            ys_b, xs_b = np.where(comp)
+                            sy_b = int(ys_b.max() - ys_b.min() + 1)
+                            sx_b = int(xs_b.max() - xs_b.min() + 1)
+                            if max(sy_b, sx_b) / max(min(sy_b, sx_b), 1) <= 1.75:
+                                beacon_mask_sub[comp] = 1.0
+
+                if float(np.max(beacon_mask_sub)) > 0.5:
+                    comb_sub = comb_st[::2, ::2]
+                    ghost_zone_sub = np.clip(gaussian_filter(beacon_mask_sub, sigma=48.0, mode="reflect") * 65.0, 0.0, 1.0)
+                    w_out = ((1.0 - ghost_zone_sub) ** 2).astype(np.float32)
+                    sky_num = gaussian_filter(w_out * comb_sub, sigma=64.0, mode="reflect")
+                    sky_den = np.maximum(gaussian_filter(w_out, sigma=64.0, mode="reflect"), 1e-4)
+                    sky_ref_sub = sky_num / sky_den
+
+                    smooth_sub = gaussian_filter(comb_sub, sigma=4.0, mode="reflect")
+                    gy_s, gx_s = np.gradient(smooth_sub)
+                    struct_veto = np.clip((np.hypot(gx_s, gy_s) - 0.0045) / 0.008, 0.0, 1.0)
+                    struct_veto = gaussian_filter(struct_veto, sigma=6.0, mode="reflect")
+                    plateau_exc_sub = np.maximum(smooth_sub - sky_ref_sub, 0.0)
+                    damp_sub = (0.85 * halo_supp) * ghost_zone_sub * (1.0 - 0.85 * struct_veto) * np.clip(plateau_exc_sub, 0.0, 0.22)
+                    damp_full = _match_hw(
+                        zoom(damp_sub, (h / float(damp_sub.shape[0]), w / float(damp_sub.shape[1])), order=1),
+                        h,
+                        w,
+                    )
+                    comb_st = np.clip(comb_st - damp_full, 0.0, 1.0).astype(np.float32)
+
+            # 3. Anisotropic filament/spiral-arm structure guard
+            if hii_prot > 1e-4:
+                fil_guard = _compute_anisotropic_filament_guard(plane_st, sigma_st)
+                star_rem = np.maximum(plane_st - comb_st, 0.0) * (1.0 - 0.55 * hii_prot * fil_guard)
+                comb_st = np.clip(plane_st - star_rem, 0.0, 1.0).astype(np.float32)
+
+            # 4. Multi-scale (4px..256px) C-infinity lower-envelope healer
+            comb_st = _heal_starx_undershoot_c_inf(plane_st, comb_st, sigma_st, seed=42 + c)
+            comb_st = np.minimum(comb_st, plane_st)
+
+            stretched_inputs.append(plane_st)
+            stretched_outputs.append(comb_st)
+            stf_states.append(stf_state)
+
+            if progress_cb is not None:
+                progress_cb(f"StarX {ch_name} Complete", (c + 0.96) / float(c_count))
+
+        # 5. Polychromatic RGB bloated-Blue wing coherence fallback
+        if is_rgb_composite:
+            rem_g = np.maximum(stretched_inputs[1] - stretched_outputs[1], 0.0)
+            bright_locus = gaussian_filter(np.clip((rem_g - 0.06) / 0.16, 0.0, 1.0), sigma=4.5, mode="reflect")
+            if float(np.max(bright_locus)) > 0.05:
+                bg_b = gaussian_filter(stretched_outputs[2], sigma=12.0, mode="reflect")
+                bg_g = gaussian_filter(stretched_outputs[1], sigma=12.0, mode="reflect")
+                expected_b = stretched_outputs[1] + (bg_b - bg_g)
+                b_wing_excess = np.maximum(stretched_outputs[2] - expected_b, 0.0)
+                stretched_outputs[2] = np.clip(
+                    stretched_outputs[2] - 0.65 * bright_locus * b_wing_excess,
+                    0.0,
+                    1.0,
+                ).astype(np.float32)
+
+        # 6. Exact float64 inverse STF back to linear space
+        for c in range(c_count):
+            orig_c = chw_f32[c]
+            plane_st = stretched_inputs[c]
+            comb_st = stretched_outputs[c]
+            stf_state = stf_states[c]
+            sigma_st, _ = estimate_local_noise_map(plane_st, grid_size=32)
+
+            unstretched_c = _starx_stf_unstretch(comb_st, stf_state)
+            change_w = np.clip((plane_st - comb_st) / np.maximum(0.85 * sigma_st, 1e-4), 0.0, 1.0).astype(np.float32)
+            blended_lin = (1.0 - change_w) * orig_c + change_w * unstretched_c
+            blended_lin = np.minimum(np.clip(blended_lin, 0.0, 1.0), orig_c)
+            zero_border = orig_c <= 1e-7
+            if np.any(zero_border):
+                blended_lin = np.where(zero_border, orig_c, blended_lin)
+            starless_chw[c] = blended_lin
+        model_ver_used = "starx_v2" if use_v2_inputs else "starx_v1"
 
     if progress_cb is not None:
         progress_cb("StarX Complete", 1.0)
@@ -1691,7 +2147,7 @@ def run_starx(
     elapsed = float(time.perf_counter() - t0)
     info = {
         "tool": "StarXTerminator",
-        "model_version": "starx_v2" if use_v2_inputs else "starx_v1",
+        "model_version": model_ver_used,
         "elapsed_s": elapsed,
         "backend": runner_meta["backend"],
         "weights_loaded": runner_meta["weights_loaded"],

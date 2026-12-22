@@ -517,3 +517,86 @@ class StarXNetV2(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         star_layer = self.predict_star_layer(x)
         return torch.clamp(x[:, 0 : self.out_ch] - star_layer, 0.0, 1.0)
+
+
+class StarXRGBNet(nn.Module):
+    """3-Channel Polychromatic RGB Star-Removal Backbone (`512x512` tiles, reflection-nebula preserving).
+
+    Processes `(R, G, B)` jointly so broadband silver-blue reflection nebulae (`NGC 2023`, `IC 435`,
+    `M45`, `M78`, `IFN`) are cleanly distinguished from polychromatic stars via joint `B-V` & spatial
+    context, using per-sample spatial normalization `dim=(2, 3)` for bit-exact batched GPU tiling.
+    """
+
+    def __init__(self, in_channels: int = 3) -> None:
+        super().__init__()
+        self.in_channels = int(in_channels)
+        enc_out = (64, 128, 256, 512, 512, 512, 512, 512)
+        self.enc_convs = nn.ModuleList()
+        self.enc_gammas = nn.ParameterList()
+        self.enc_betas = nn.ParameterList()
+
+        c_prev = self.in_channels
+        for idx, c_out in enumerate(enc_out):
+            self.enc_convs.append(nn.Conv2d(c_prev, c_out, kernel_size=4, stride=2, padding=0, bias=True))
+            if idx >= 1:
+                self.enc_gammas.append(nn.Parameter(torch.ones(c_out)))
+                self.enc_betas.append(nn.Parameter(torch.zeros(c_out)))
+            c_prev = c_out
+
+        dec_specs = (
+            (512, 512),
+            (1024, 512),
+            (1024, 512),
+            (1024, 512),
+            (1024, 256),
+            (512, 128),
+            (256, 64),
+            (128, self.in_channels),
+        )
+        self.dec_deconvs = nn.ModuleList()
+        self.dec_gammas = nn.ParameterList()
+        self.dec_betas = nn.ParameterList()
+        for idx, (c_in, c_out) in enumerate(dec_specs):
+            self.dec_deconvs.append(nn.ConvTranspose2d(c_in, c_out, kernel_size=4, stride=2, padding=0, bias=True))
+            if idx < 7:
+                self.dec_gammas.append(nn.Parameter(torch.ones(c_out)))
+                self.dec_betas.append(nn.Parameter(torch.zeros(c_out)))
+
+    @staticmethod
+    def _inst_batch_norm(x: torch.Tensor, gamma: torch.Tensor, beta: torch.Tensor, eps: float = 1e-3) -> torch.Tensor:
+        orig_dtype = x.dtype
+        xf = x.float()
+        mean = xf.mean(dim=(2, 3), keepdim=True)
+        var = ((xf - mean) ** 2).mean(dim=(2, 3), keepdim=True)
+        normed = (xf - mean) * torch.rsqrt(var + eps)
+        out = normed * gamma.view(1, -1, 1, 1) + beta.view(1, -1, 1, 1)
+        return out.to(orig_dtype)
+
+    @staticmethod
+    def _conv_s2_same(conv: nn.Conv2d, x: torch.Tensor) -> torch.Tensor:
+        return conv(F.pad(x, (1, 2, 1, 2)))
+
+    @staticmethod
+    def _deconv_s2_same(deconv: nn.ConvTranspose2d, x: torch.Tensor) -> torch.Tensor:
+        return deconv(x)[:, :, 1:-1, 1:-1]
+
+    def forward(self, x_01: torch.Tensor) -> torch.Tensor:
+        x_m11 = x_01 * 2.0 - 1.0
+        layers = [self._conv_s2_same(self.enc_convs[0], x_m11)]
+        for i in range(1, 8):
+            cv = self._conv_s2_same(self.enc_convs[i], F.leaky_relu(layers[-1], negative_slope=0.2))
+            layers.append(self._inst_batch_norm(cv, self.enc_gammas[i - 1], self.enc_betas[i - 1]))
+
+        d0 = self._deconv_s2_same(self.dec_deconvs[0], F.relu(layers[-1]))
+        layers.append(self._inst_batch_norm(d0, self.dec_gammas[0], self.dec_betas[0]))
+
+        for idx, sk_i in enumerate((6, 5, 4, 3, 2, 1), start=1):
+            cat = torch.cat([layers[-1], layers[sk_i]], dim=1)
+            dv = self._deconv_s2_same(self.dec_deconvs[idx], F.relu(cat))
+            layers.append(self._inst_batch_norm(dv, self.dec_gammas[idx], self.dec_betas[idx]))
+
+        cat_last = torch.cat([layers[-1], layers[0]], dim=1)
+        star_rect = F.relu(self._deconv_s2_same(self.dec_deconvs[7], F.relu(cat_last)))
+        y_m11 = x_m11 - star_rect
+        y_01 = torch.clamp((y_m11 + 1.0) * 0.5, 0.0, 1.0)
+        return torch.minimum(y_01, x_01)
