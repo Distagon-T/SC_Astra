@@ -653,6 +653,62 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         ctx_l = analyze_fits_context(rgb_noisy[1], header_dict={"FILTER": "Luminance"})
         self.assertIn("Luminance", mod_nxt.recommend_noisex_preset_for_context(ctx_l))
 
+    def test_starx_zero_black_pockmarks_on_tight_pedestal_linear_narrowband(self) -> None:
+        """Regression test for r_SII_denoised.fit: zero black pockmarks on tight-pedestal denoised linear FITS."""
+        from scipy.ndimage import percentile_filter
+        from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+
+        rng = np.random.default_rng(434)
+        h, w = 512, 512
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+        # Reproduce exact tight linear pedestal of denoised SII stack (bg ~ 0.00225, sigma ~ 0.00011, nebula ~ 0.0039)
+        neb = 0.00225 + 0.0016 * np.exp(-((xx - 256.0) ** 2 + (yy - 256.0) ** 2) / (2.0 * 95.0 ** 2))
+        sky_noise = rng.normal(0.0, 0.00010, size=(h, w)).astype(np.float32)
+        gt_starless = np.clip(neb + sky_noise, 0.0018, 1.0).astype(np.float32)
+        # Add 0.0 registration border on left 6 pixels
+        gt_starless[:, :6] = 0.0
+
+        img = gt_starless.copy()
+        k_small = render_elliptical_moffat_kernel(15, 2.8, 2.7, 0.0)
+        k_small = (k_small / float(k_small.max())).astype(np.float32)
+        star_coords = []
+        for _ in range(45):
+            sy = int(rng.integers(20, h - 20))
+            sx = int(rng.integers(24, w - 20))
+            amp = float(10.0 ** rng.uniform(-2.7, -0.1))  # 0.002 up to ~0.80 linear star peaks
+            img[sy - 7 : sy + 8, sx - 7 : sx + 8] = np.clip(
+                img[sy - 7 : sy + 8, sx - 7 : sx + 8] + amp * k_small,
+                0.0,
+                1.0,
+            )
+            star_coords.append((sy, sx))
+
+        starless, stars, _info = processors.run_starx(img, processors.StarXParams())
+        self.assertIsNotNone(stars)
+        assert stars is not None
+
+        # 1. Exact linear flux conservation: starless + stars == img
+        self.assertLess(float(np.max(np.abs((starless + stars) - img))), 1e-6)
+        # Registration 0.0 border preserved untouched
+        self.assertEqual(float(np.max(np.abs(starless[:, :6]))), 0.0)
+
+        # 2. Zero black pockmarks at removed star centers (must never dig below local 10th-percentile floor - 2.5*sigma)
+        loc_p10 = percentile_filter(gt_starless, percentile=10, size=15)
+        for sy, sx in star_coords:
+            patch_min = float(np.min(starless[sy - 2 : sy + 3, sx - 2 : sx + 3]))
+            floor_allow = float(loc_p10[sy, sx]) - 0.00028
+            self.assertGreaterEqual(
+                patch_min,
+                floor_allow,
+                f"Black pockmark detected at star ({sy},{sx}): {patch_min:.6f} < {floor_allow:.6f}",
+            )
+            # And verify star peak was genuinely removed (>82% excess removed)
+            in_excess = float(img[sy, sx] - gt_starless[sy, sx])
+            out_excess = float(starless[sy, sx] - gt_starless[sy, sx])
+            if in_excess > 0.002:
+                self.assertLess(out_excess, 0.18 * in_excess)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

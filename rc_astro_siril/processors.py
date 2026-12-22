@@ -29,6 +29,7 @@ if sys.platform == "darwin":
 
 import numpy as np
 from scipy.ndimage import (
+    binary_dilation,
     convolve,
     gaussian_filter,
     grey_opening,
@@ -38,7 +39,15 @@ from scipy.ndimage import (
     zoom,
 )
 
-from .mtf_tiling import mtf_stretch, mtf_stretch_linked_rgb, mtf_unstretch, tiled_inference
+from .mtf_tiling import (
+    _apply_mtf_f64,
+    _invert_mtf_f64,
+    _solve_mtf_m,
+    mtf_stretch,
+    mtf_stretch_linked_rgb,
+    mtf_unstretch,
+    tiled_inference,
+)
 from .psf_estimator import (
     PSFField,
     estimate_psf_field,
@@ -1107,6 +1116,186 @@ def run_noisex(
     return restored, info
 
 
+def _starx_stf_stretch(
+    plane: np.ndarray,
+    target_bg: float = 0.16,
+) -> Tuple[np.ndarray, dict]:
+    """Float64 astronomical Auto-STF (shadows black-point `c0` + midtones `m`) for StarXNet.
+
+    Unlike generic `mtf_stretch` (which clamps `m >= 0.034` via a negative pedestal and can
+    compress tight-pedestal denoised linear narrowband stacks into a 3% dynamic-range band),
+    this anchors `c0` at `bg_median - 3.0 * bg_sigma` in float64—matching Siril AutoStretch /
+    StarNet STF contrast while inverting back to linear flux with zero shadow clipping.
+    """
+    arr = np.asarray(plane, dtype=np.float32)
+    h, w = arr.shape
+    stride = max(int(np.sqrt((h * w) / 262144.0)), 1)
+    sub = arr[::stride, ::stride].ravel()
+    raw_med_all = float(np.median(sub))
+
+    # Already non-linear / stretched image: bypass STF
+    if raw_med_all >= 0.12:
+        return arr.copy(), {"stretched": False, "c0": 0.0, "span": 1.0, "m": 0.5}
+
+    # Exclude 0.0 black registration borders when estimating true sky background pedestal & MAD
+    active = sub[sub > 1e-6]
+    if active.size < 64:
+        active = sub
+    bg_med = float(np.median(active))
+    bg_mad = float(np.median(np.abs(active - bg_med)))
+    bg_sig = max(1.4826 * bg_mad, 1e-7)
+
+    c0 = max(0.0, min(bg_med - 1e-6, bg_med - 3.0 * bg_sig))
+    c1 = max(float(np.max(arr)), bg_med + 10.0 * bg_sig, c0 + 1e-5)
+    span = float(c1 - c0)
+    if span <= 1e-7:
+        return arr.copy(), {"stretched": False, "c0": 0.0, "span": 1.0, "m": 0.5}
+
+    x_norm = np.clip((arr.astype(np.float64) - c0) / span, 0.0, 1.0)
+    m0 = float((bg_med - c0) / span)
+    t_bg = float(np.clip(target_bg, 0.10, 0.25))
+    m = 0.5 if m0 >= t_bg else _solve_mtf_m(max(m0, 1e-8), t_bg)
+
+    # Bright-nebula core guard: prevent non-stellar emission regions (P99.3) from saturating
+    p_hi = float(np.percentile(x_norm[::stride, ::stride], 99.3))
+    if 1e-6 < p_hi < 0.90 and m < 0.5:
+        m_hi = _solve_mtf_m(p_hi, 0.90)
+        if m_hi > m:
+            m = min(m_hi, 0.5)
+    m = float(np.clip(m, 1e-7, 0.5))
+
+    st = np.clip(_apply_mtf_f64(x_norm, m), 0.0, 1.0).astype(np.float32)
+    return st, {"stretched": True, "c0": float(c0), "span": span, "m": m}
+
+
+def _starx_stf_unstretch(st_plane: np.ndarray, stf_state: dict) -> np.ndarray:
+    """Exact float64 inverse of `_starx_stf_stretch`."""
+    if not stf_state.get("stretched", False):
+        return np.asarray(st_plane, dtype=np.float32).copy()
+    c0 = float(stf_state["c0"])
+    span = float(stf_state["span"])
+    m = float(stf_state["m"])
+    y64 = np.clip(np.asarray(st_plane, dtype=np.float64), 0.0, 1.0)
+    lin64 = c0 + span * _invert_mtf_f64(y64, m)
+    return np.clip(lin64, 0.0, 1.0).astype(np.float32)
+
+
+def _starx_inpaint_footprints(
+    orig_st: np.ndarray,
+    comb_st: np.ndarray,
+    sigma_st: np.ndarray,
+    giant_mask: Optional[np.ndarray] = None,
+    seed: int = 42,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """5-level normalized masked annulus diffusion + matched sky grain inside removed star footprints.
+
+    Eliminates dark central pinholes ("pockmarks") and thin outer donut rims by setting weight
+    `W = (1 - M)^2 = 0` inside every removed star core + 3px dilated rim, interpolating a smooth
+    C-infinity background surface strictly from surrounding star-free nebula/sky pixels, and
+    injecting locally matched sky micro-grain so even 200px giant star footprints blend invisibly.
+    """
+    ch, cw = orig_st.shape
+    star_rem = np.maximum(orig_st - comb_st, 0.0)
+    foot_core = star_rem > np.maximum(2.0 * sigma_st, 0.012)
+    if not np.any(foot_core) and (giant_mask is None or float(np.max(giant_mask)) < 1e-3):
+        return comb_st, np.zeros_like(orig_st, dtype=np.float32)
+
+    foot_dil = binary_dilation(foot_core, iterations=3)
+    m_small = np.clip(
+        gaussian_filter(foot_dil.astype(np.float32), sigma=1.2, mode="reflect") * 1.35,
+        0.0,
+        1.0,
+    ).astype(np.float32)
+    m_tot = np.maximum(m_small, giant_mask).astype(np.float32) if giant_mask is not None else m_small
+    w_free = ((1.0 - m_tot) ** 2).astype(np.float32)
+    wc = w_free * comb_st
+
+    def _norm_level(step_f: int, sig_f: float) -> Tuple[np.ndarray, np.ndarray]:
+        if step_f <= 1 or min(ch, cw) < step_f * 8:
+            return (
+                gaussian_filter(wc, sigma=sig_f, mode="reflect"),
+                gaussian_filter(w_free, sigma=sig_f, mode="reflect"),
+            )
+        wcs = wc[::step_f, ::step_f]
+        ws = w_free[::step_f, ::step_f]
+        ns = gaussian_filter(wcs, sigma=sig_f, mode="reflect")
+        ds = gaussian_filter(ws, sigma=sig_f, mode="reflect")
+        nu = zoom(ns, (ch / float(ns.shape[0]), cw / float(ns.shape[1])), order=1)
+        du = zoom(ds, (ch / float(ds.shape[0]), cw / float(ds.shape[1])), order=1)
+        return _match_hw(nu, ch, cw), _match_hw(du, ch, cw)
+
+    n1, d1 = _norm_level(1, 4.0)
+    n2, d2 = _norm_level(2, 7.0)
+    n3, d3 = _norm_level(4, 11.0)
+    n4, d4 = _norm_level(8, 15.0)
+    n5, d5 = _norm_level(16, 16.0)
+
+    b5 = n5 / np.maximum(d5, 1e-4)
+    a4 = np.clip((d4 - 0.04) / 0.22, 0.0, 1.0)
+    b4 = a4 * (n4 / np.maximum(d4, 1e-4)) + (1.0 - a4) * b5
+    a3 = np.clip((d3 - 0.05) / 0.25, 0.0, 1.0)
+    b3 = a3 * (n3 / np.maximum(d3, 1e-4)) + (1.0 - a3) * b4
+    a2 = np.clip((d2 - 0.06) / 0.25, 0.0, 1.0)
+    b2 = a2 * (n2 / np.maximum(d2, 1e-4)) + (1.0 - a2) * b3
+    a1 = np.clip((d1 - 0.08) / 0.30, 0.0, 1.0)
+    bg_interp = a1 * (n1 / np.maximum(d1, 1e-4)) + (1.0 - a1) * b2
+
+    # Estimate true sky micro-grain strictly from star-free pixels across wide neighborhoods
+    hp_free = (comb_st - gaussian_filter(comb_st, sigma=1.5, mode="reflect")) * w_free
+    gv_num, gv_den = _norm_level_pair(hp_free * hp_free, w_free * w_free, ch, cw)
+    local_grain_std = np.sqrt(np.maximum(gv_num / np.maximum(gv_den, 1e-3), 0.0))
+    free_vals = local_grain_std[w_free > 0.5]
+    if free_vals.size > 32:
+        med_grain = float(np.median(free_vals))
+        local_grain_std = np.maximum(local_grain_std, 0.85 * med_grain)
+
+    rng_g = np.random.default_rng(seed)
+    synth_noise = gaussian_filter(
+        rng_g.normal(0.0, 1.0, size=(ch, cw)).astype(np.float32),
+        sigma=0.45,
+        mode="reflect",
+    )
+    synth_noise = synth_noise / max(float(np.std(synth_noise)), 1e-5) * local_grain_std
+    inpainted = np.clip(bg_interp + synth_noise, 0.0, 1.0)
+
+    healed_st = (1.0 - m_tot) * comb_st + m_tot * np.minimum(inpainted, orig_st)
+    return np.clip(healed_st, 0.0, 1.0).astype(np.float32), m_tot
+
+
+def _match_hw(arr: np.ndarray, h: int, w: int) -> np.ndarray:
+    """Safely pad or trim +/-1px zoom rounding so array matches `(h, w)`."""
+    if arr.shape == (h, w):
+        return arr.astype(np.float32, copy=False)
+    out = np.empty((h, w), dtype=np.float32)
+    ch_h = min(h, arr.shape[0])
+    ch_w = min(w, arr.shape[1])
+    out[:ch_h, :ch_w] = arr[:ch_h, :ch_w]
+    if ch_h < h:
+        out[ch_h:, :ch_w] = out[ch_h - 1 : ch_h, :ch_w]
+    if ch_w < w:
+        out[:, ch_w:] = out[:, ch_w - 1 : ch_w]
+    return out
+
+
+def _norm_level_pair(
+    num_arr: np.ndarray,
+    den_arr: np.ndarray,
+    h: int,
+    w: int,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Wide-radius (64px equivalent) strided Gaussian smoother for star-free grain variance."""
+    if min(h, w) < 64:
+        return (
+            gaussian_filter(num_arr, sigma=16.0, mode="reflect"),
+            gaussian_filter(den_arr, sigma=16.0, mode="reflect"),
+        )
+    ns = gaussian_filter(num_arr[::4, ::4], sigma=16.0, mode="reflect")
+    ds = gaussian_filter(den_arr[::4, ::4], sigma=16.0, mode="reflect")
+    nu = zoom(ns, (h / float(ns.shape[0]), w / float(ns.shape[1])), order=1)
+    du = zoom(ds, (h / float(ds.shape[0]), w / float(ds.shape[1])), order=1)
+    return _match_hw(nu, h, w), _match_hw(du, h, w)
+
+
 def run_starx(
     image: np.ndarray,
     params: StarXParams = StarXParams(),
@@ -1114,7 +1303,7 @@ def run_starx(
     progress_cb: Optional[Callable[[str, float], None]] = None,
     cancel_cb: Optional[Callable[[], bool]] = None,
 ) -> Tuple[np.ndarray, Optional[np.ndarray], dict]:
-    """Run multi-scale dilated Narrowband StarXTerminator star & OIII halo separation."""
+    """Run multi-scale dilated StarXTerminator star & giant-halo separation without pockmarks."""
     t0 = time.perf_counter()
     chw_f32, is_2d, orig_dtype, was_hwc = _prepare_image_chw(image)
     c_count, h, w = chw_f32.shape
@@ -1131,6 +1320,7 @@ def run_starx(
 
     overlap = 128 if params.large_overlap else 64
     hii_prot = float(np.clip(params.protect_hii_knots, 0.0, 1.0))
+    batch_sz = 4 if runner_meta["device"]["device"] in ("cuda", "mps", "coreml", "dml") else 2
 
     starless_chw = np.empty_like(chw_f32, dtype=np.float32)
 
@@ -1139,79 +1329,166 @@ def run_starx(
             raise InterruptedError("StarX processing cancelled by user.")
 
         orig_c = chw_f32[c]
-        plane_st, mtf_state = mtf_stretch(orig_c, target_median=0.20)
-        macro_bg = _compute_macro_lowpass_64px(plane_st)
-        inp_2chw = np.stack([plane_st, macro_bg], axis=0)
+        plane_st, stf_state = _starx_stf_stretch(orig_c, target_bg=0.16)
+        sigma_st, _ = estimate_local_noise_map(plane_st, grid_size=32)
 
         def _ch_prog(msg: str, frac: float) -> None:
             if progress_cb is not None:
-                overall = (c + frac) / float(c_count)
+                overall = (c + 0.85 * frac) / float(c_count)
                 progress_cb(msg, overall)
 
-        stage_lbl = f"StarX Ch{c + 1}/{c_count}" if c_count > 1 else "StarX Star Removal"
-        pred_starless_st = tiled_inference(
-            planes_chw=inp_2chw,
-            infer_fn=infer_fn,
-            tile_size=params.tile_size,
-            overlap=overlap,
-            batch_size=4 if runner_meta["device"]["device"] in ("cuda", "mps", "coreml", "dml") else 2,
-            progress_cb=_ch_prog,
-            cancel_cb=cancel_cb,
-            stage_label=stage_lbl,
-        )[0]
+        def _eval_scale(s_arr: np.ndarray, scale_div: int, prog_fn: Optional[Callable[[str, float], None]] = None) -> np.ndarray:
+            if scale_div <= 1:
+                mb = _compute_macro_lowpass_64px(s_arr)
+                stage_lbl = f"StarX Ch{c + 1}/{c_count}" if c_count > 1 else "StarX Star Removal"
+                res = tiled_inference(
+                    planes_chw=np.stack([s_arr, mb], axis=0),
+                    infer_fn=infer_fn,
+                    tile_size=params.tile_size,
+                    overlap=overlap,
+                    batch_size=batch_sz,
+                    progress_cb=prog_fn,
+                    cancel_cb=cancel_cb,
+                    stage_label=stage_lbl,
+                )[0]
+                return np.clip(res, 0.0, 1.0).astype(np.float32)
+            sh = max(64, s_arr.shape[0] // scale_div)
+            sw = max(64, s_arr.shape[1] // scale_div)
+            ds = zoom(s_arr, (sh / float(s_arr.shape[0]), sw / float(s_arr.shape[1])), order=1)
+            mb_ds = _compute_macro_lowpass_64px(ds)
+            tsz = min(params.tile_size, max(128, ((max(sh, sw) + 15) // 16) * 16))
+            p_ds = tiled_inference(
+                planes_chw=np.stack([ds, mb_ds], axis=0),
+                infer_fn=infer_fn,
+                tile_size=tsz,
+                overlap=min(64, tsz // 4),
+                batch_size=batch_sz,
+                cancel_cb=cancel_cb,
+                stage_label="StarX Halo Pyramid",
+            )[0]
+            up = zoom(
+                np.clip(p_ds, 0.0, 1.0),
+                (s_arr.shape[0] / float(p_ds.shape[0]), s_arr.shape[1] / float(p_ds.shape[1])),
+                order=1,
+            )
+            return _match_hw(up, s_arr.shape[0], s_arr.shape[1])
 
-        star_removed_st = np.maximum(plane_st - np.clip(pred_starless_st, 0.0, 1.0), 0.0)
-        sigma_st, _ = estimate_local_noise_map(plane_st, grid_size=32)
+        # 1. Full-resolution 1x pass
+        pred_1x = _eval_scale(plane_st, 1, prog_fn=_ch_prog)
+        comb_st = pred_1x
 
-        # Narrowband HII emission knot protection:
-        # True stars (even saturated/FWHM~4px) have compact concentrated radial peaks;
-        # genuinely extended non-stellar HII emission regions have broad (>10px) connected
-        # support where 7x7 morphological opening remains high relative to 21x21 background.
+        # 2. Medium-star halo pass (1/3x) on frames >= 768px so 10-30px bloated stars vanish cleanly
+        if min(h, w) >= 768:
+            pred_3x = _eval_scale(plane_st, 3)
+            star_3x = np.maximum(plane_st - pred_3x, 0.0)
+            w3 = np.clip((star_3x - 0.045) / 0.12, 0.0, 1.0) * np.clip(
+                (maximum_filter(plane_st, size=15) - 0.42) / 0.20,
+                0.0,
+                1.0,
+            )
+            w3 = gaussian_filter(w3, sigma=4.0, mode="reflect")
+            comb_st = (1.0 - w3) * comb_st + w3 * np.minimum(comb_st, pred_3x)
+
+        # 3. Giant-star halo pyramid (1/8x + 1/16x, e.g. Alnitak / sigma Ori on 4K-8K sensors),
+        # gated strictly around compact saturated stellar cores so diffuse emission nebulae stay untouched
+        m_giant: Optional[np.ndarray] = None
+        if min(h, w) >= 1200 and params.large_overlap:
+            sat_ds2 = plane_st[::2, ::2]
+            sat_core_ds2 = (sat_ds2 > 0.88) & ((sat_ds2 - grey_opening(sat_ds2, size=(29, 29))) > 0.24)
+            if np.any(sat_core_ds2):
+                pred_8x = _eval_scale(plane_st, 8)
+                pred_16x = _eval_scale(plane_st, 16) if min(h, w) >= 2048 else pred_8x
+                pred_coarse = np.minimum(pred_8x, pred_16x)
+
+                halo_seed = gaussian_filter(sat_core_ds2.astype(np.float32), sigma=36.0, mode="reflect")
+                halo_zone_ds2 = np.clip(halo_seed / max(float(np.max(halo_seed)) * 0.03, 1e-4), 0.0, 1.0)
+                halo_zone = _match_hw(
+                    zoom(halo_zone_ds2, (h / float(halo_zone_ds2.shape[0]), w / float(halo_zone_ds2.shape[1])), order=1),
+                    h,
+                    w,
+                )
+                star_coarse = np.maximum(plane_st - pred_coarse, 0.0)
+                wc_giant = gaussian_filter(
+                    halo_zone * np.clip((star_coarse - 0.02) / 0.08, 0.0, 1.0),
+                    sigma=10.0,
+                    mode="reflect",
+                )
+                comb_st = (1.0 - wc_giant) * comb_st + wc_giant * np.minimum(comb_st, pred_coarse)
+
+                g_foot_ds4 = (halo_zone[::4, ::4] > 0.15) & ((plane_st[::4, ::4] - comb_st[::4, ::4]) > 0.045)
+                g_foot_ds4 = binary_dilation(g_foot_ds4, iterations=4)
+                g_m_ds4 = gaussian_filter(g_foot_ds4.astype(np.float32), sigma=3.5, mode="reflect")
+                m_giant = np.clip(
+                    _match_hw(zoom(g_m_ds4, (h / float(g_m_ds4.shape[0]), w / float(g_m_ds4.shape[1])), order=1), h, w)
+                    * 1.25,
+                    0.0,
+                    1.0,
+                ).astype(np.float32)
+
+        # 4. Non-stellar HII emission knot & compact galaxy bulge protection:
+        # Protects only broad (>11px), non-saturated (<0.82), soft-shouldered emission structures
+        # (never sharp Moffat star cores or saturated stars!). Computed at 2x stride on huge frames for 16x speed.
         if hii_prot > 1e-4:
-            broad_struct = grey_opening(gaussian_filter(plane_st, sigma=1.2, mode="reflect"), size=(11, 11))
-            macro_local = grey_opening(broad_struct, size=(27, 27))
-            extended_excess = np.maximum(broad_struct - macro_local, 0.0)
-            # Only protect genuinely broad (>11px) non-stellar emission plateaus, never 1-5px star cores
-            knot_prob = np.clip((extended_excess - 3.0 * sigma_st) / (0.12 + 1e-4), 0.0, 1.0)
-            knot_prob = gaussian_filter(knot_prob, sigma=3.5, mode="reflect")
-            star_removed_st = star_removed_st * (1.0 - 0.55 * hii_prot * knot_prob)
+            if min(h, w) >= 1200:
+                sm_sub = gaussian_filter(plane_st[::2, ::2], sigma=0.7, mode="reflect")
+                broad_s = grey_opening(sm_sub, size=(5, 5))
+                macro_s = grey_opening(broad_s, size=(15, 15))
+                peak_s = maximum_filter(sm_sub, size=3)
+                sig_s = sigma_st[::2, ::2]
+                ext_s = np.maximum(broad_s - macro_s, 0.0)
+                soft_s = np.clip((0.14 - (peak_s - broad_s)) / 0.10, 0.0, 1.0)
+                nsat_s = np.clip((0.82 - peak_s) / 0.12, 0.0, 1.0)
+                kp_s = gaussian_filter(
+                    np.clip((ext_s - 3.2 * sig_s) / 0.12, 0.0, 1.0) * soft_s * nsat_s,
+                    sigma=1.5,
+                    mode="reflect",
+                )
+                knot_prob = _match_hw(
+                    zoom(kp_s, (h / float(kp_s.shape[0]), w / float(kp_s.shape[1])), order=1),
+                    h,
+                    w,
+                )
+            else:
+                sm_st = gaussian_filter(plane_st, sigma=1.1, mode="reflect")
+                broad_11 = grey_opening(sm_st, size=(11, 11))
+                macro_29 = grey_opening(broad_11, size=(29, 29))
+                peak_3 = maximum_filter(sm_st, size=5)
+                extended_excess = np.maximum(broad_11 - macro_29, 0.0)
+                soft_shoulder = np.clip((0.14 - (peak_3 - broad_11)) / 0.10, 0.0, 1.0)
+                non_sat = np.clip((0.82 - peak_3) / 0.12, 0.0, 1.0)
+                knot_prob = (
+                    np.clip((extended_excess - 3.2 * sigma_st) / 0.12, 0.0, 1.0)
+                    * soft_shoulder
+                    * non_sat
+                )
+                knot_prob = gaussian_filter(knot_prob, sigma=3.0, mode="reflect")
+            star_removed_st = np.maximum(plane_st - comb_st, 0.0) * (1.0 - 0.65 * hii_prot * knot_prob)
+            comb_st = np.clip(plane_st - star_removed_st, 0.0, 1.0).astype(np.float32)
+            if m_giant is not None:
+                m_giant = m_giant * (1.0 - knot_prob)
 
-        raw_starless_st = np.clip(plane_st - star_removed_st, 0.0, 1.0).astype(np.float32)
+        # 5. Seamless 5-level normalized masked annulus inpainting + matched sky micro-grain
+        if progress_cb is not None:
+            progress_cb("StarX Footprint Healing", (c + 0.92) / float(c_count))
+        healed_st, foot_mask = _starx_inpaint_footprints(
+            orig_st=plane_st,
+            comb_st=comb_st,
+            sigma_st=sigma_st,
+            giant_mask=m_giant,
+            seed=int(h * 1009 + w * 37 + c * 97),
+        )
 
-        # Star-footprint pockmark & bullseye ring healer:
-        # Inside removed star footprints, eliminate dark donut moats or 1-2px residual central pips
-        # by blending high-frequency footprint anomalies into a smooth local nebula surface + natural sky grain.
-        footprint_seed = np.clip((star_removed_st - 2.2 * sigma_st) / (4.0 * sigma_st + 0.02), 0.0, 1.0)
-        footprint_mask = np.clip(
-            gaussian_filter(maximum_filter(footprint_seed, size=5), sigma=2.0, mode="reflect") * 1.15,
+        # 6. Exact linear unstretch strictly inside altered star footprints (0.0 drift on background/nebula!)
+        unstretched_c = _starx_stf_unstretch(healed_st, stf_state)
+        change_w = np.clip(
+            np.maximum(foot_mask, (plane_st - comb_st) / np.maximum(1.5 * sigma_st, 1e-4)),
             0.0,
             1.0,
         ).astype(np.float32)
-
-        if float(np.max(footprint_mask)) > 0.05:
-            # Smooth local nebula interpolation across star cores (rejects both dark moats and central pips)
-            neb_opened = grey_opening(raw_starless_st, size=(5, 5))
-            neb_p55 = percentile_filter(raw_starless_st, percentile=60, size=13, mode="reflect")
-            smooth_neb = gaussian_filter(0.35 * neb_opened + 0.65 * neb_p55, sigma=2.2, mode="reflect")
-            # Match local astronomical sky micro-grain inside healed star cores so texture is seamless
-            rng_grain = np.random.default_rng(int(h * 1009 + w * 37 + c * 97))
-            micro_grain = gaussian_filter(
-                rng_grain.normal(0.0, 1.0, size=(h, w)).astype(np.float32),
-                sigma=0.55,
-                mode="reflect",
-            )
-            micro_grain = micro_grain / max(float(np.std(micro_grain)), 1e-5) * (0.75 * sigma_st)
-            healed_neb = np.clip(smooth_neb + micro_grain, 0.0, 1.0)
-            final_starless_st = (1.0 - footprint_mask) * raw_starless_st + footprint_mask * np.minimum(
-                healed_neb, plane_st
-            )
-        else:
-            final_starless_st = raw_starless_st
-
-        final_starless_st = np.clip(final_starless_st, 0.0, 1.0).astype(np.float32)
-        unstretched_c = np.clip(mtf_unstretch(final_starless_st, mtf_state), 0.0, 1.0)
-        # Enforce strict flux conservation: starless plane never exceeds original input
-        starless_chw[c] = np.minimum(unstretched_c, orig_c)
+        blended_lin = (1.0 - change_w) * orig_c + change_w * unstretched_c
+        starless_chw[c] = np.minimum(np.clip(blended_lin, 0.0, 1.0), orig_c)
+        if progress_cb is not None:
+            progress_cb("StarX Complete", (c + 1.0) / float(c_count))
 
     stars_out: Optional[np.ndarray] = None
     if params.generate_stars:
