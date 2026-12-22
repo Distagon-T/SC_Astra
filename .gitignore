@@ -19,6 +19,7 @@ venv/
 datasets/
 checkpoints/
 tests/siril_e2e_workdir/
+tests/vs_siril_workdir/
 *.fit
 *.fits
 *.fts
