@@ -31,6 +31,7 @@ tests/vs_siril_workdir/
 # Run `python download_weights.py` to fetch all v4 .pt and .onnx weights automatically!
 models/*.pt
 models/*.onnx
+models/.sc_astra_prefs.json
 models/previews/
 
 # OS & editor files

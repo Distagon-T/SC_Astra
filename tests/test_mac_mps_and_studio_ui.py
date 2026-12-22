@@ -709,6 +709,260 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             if in_excess > 0.002:
                 self.assertLess(out_excess, 0.18 * in_excess)
 
+    def test_siril_auto_sync_sequence_and_crash_free_save(self) -> None:
+        """Regression test for live Siril auto-sync (single & sequence), Save .FIT, and image-not-loaded Apply fallback."""
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from astropy.io import fits
+        from PyQt6.QtCore import QEventLoop, QTimer
+        from PyQt6.QtWidgets import QApplication
+        import rc_astro_siril.studio_ui as sui
+
+        rng = np.random.default_rng(777)
+        test_dir = TMP_ROOT / "sync_save_test"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        for old_f in test_dir.glob("*.fit"):
+            old_f.unlink()
+
+        img_ha = (0.02 + 0.005 * rng.random((128, 128), dtype=np.float32)).astype(np.float32)
+        img_o3 = (0.04 + 0.008 * rng.random((128, 128), dtype=np.float32)).astype(np.float32)
+        img_s2_f0 = (0.015 + 0.003 * rng.random((128, 128), dtype=np.float32)).astype(np.float32)
+        img_s2_f1 = (0.030 + 0.004 * rng.random((128, 128), dtype=np.float32)).astype(np.float32)
+
+        class _DynamicMockSiril:
+            def __init__(self) -> None:
+                self.single_loaded = False
+                self.seq_loaded = False
+                self.pixels = None
+                self.filename = ""
+                self.header_str = ""
+                self.fail_keywords = False
+                self.allow_cmd_load = True
+                self.cmd_calls = []
+                self.undo_calls = []
+                self.locked = False
+                self.seq_frames = [img_s2_f0.copy(), img_s2_f1.copy()]
+                self.seq_current = 1
+
+            def get_siril_config(self, *_args):
+                return 0
+
+            def get_siril_wd(self):
+                return str(test_dir)
+
+            def is_image_loaded(self):
+                return bool(self.single_loaded)
+
+            def is_sequence_loaded(self):
+                return bool(self.seq_loaded)
+
+            def get_image_filename(self):
+                if not self.single_loaded:
+                    raise RuntimeError("No image loaded")
+                return self.filename
+
+            def get_image_shape(self):
+                if not self.single_loaded or self.pixels is None:
+                    return None
+                if self.pixels.ndim == 2:
+                    return (1, int(self.pixels.shape[0]), int(self.pixels.shape[1]))
+                return (int(self.pixels.shape[0]), int(self.pixels.shape[1]), int(self.pixels.shape[2]))
+
+            def get_image_keywords(self):
+                if self.fail_keywords:
+                    raise RuntimeError("FKeywords deserialize error on unsaved buffer")
+                return None
+
+            def get_image_fits_header(self, return_as="str"):
+                return self.header_str
+
+            def get_image_pixeldata(self, shape=None, preview=False):
+                if not self.single_loaded or self.pixels is None:
+                    raise RuntimeError("No image loaded")
+                if shape is not None:
+                    sx, sy, sw, sh = shape
+                    return self.pixels[..., sy : sy + sh, sx : sx + sw].copy()
+                return self.pixels.copy()
+
+            def get_seq(self):
+                return SimpleNamespace(
+                    seqname="r_SII_",
+                    current=self.seq_current,
+                    number=len(self.seq_frames),
+                    rx=128,
+                    ry=128,
+                )
+
+            def get_seq_frame_pixeldata(self, frame: int):
+                return self.seq_frames[int(frame)].copy()
+
+            def get_seq_frame_filename(self, frame: int):
+                return str(test_dir / f"r_SII_{int(frame) + 1:05d}.fit")
+
+            def get_seq_frame_header(self, frame: int, return_as="str"):
+                h = fits.Header()
+                h["FILTER"] = "SII"
+                h["INSTRUME"] = "ZWO ASI294MM Pro"
+                return h.tostring(sep="\n")
+
+            def cmd(self, *args):
+                self.cmd_calls.append(args)
+                if not self.allow_cmd_load:
+                    raise RuntimeError("Siril cmd load unavailable")
+                if len(args) >= 2 and args[0] == "load":
+                    raw_path = str(args[1]).strip().strip('"').replace("\\\\", "\\")
+                    with fits.open(raw_path, memmap=False) as hdul:
+                        self.pixels = np.ascontiguousarray(hdul[0].data, dtype=np.float32)
+                        self.header_str = hdul[0].header.tostring(sep="\n")
+                    self.filename = raw_path
+                    self.single_loaded = True
+                    self.seq_loaded = False
+
+            @contextmanager
+            def image_lock(self):
+                self.locked = True
+                try:
+                    yield
+                finally:
+                    self.locked = False
+
+            def undo_save_state(self, label):
+                if not self.single_loaded:
+                    raise RuntimeError("Error in undo_save_state(): Interface error in _execute_command: image not loaded")
+                self.undo_calls.append(label)
+
+            def set_image_pixeldata(self, arr):
+                if not self.single_loaded:
+                    raise RuntimeError("Error in set_image_pixeldata(): no image loaded")
+                self.pixels = np.asarray(arr).copy()
+
+            def update_progress(self, *_args):
+                pass
+
+            def reset_progress(self):
+                pass
+
+            def log(self, *_args):
+                pass
+
+        app = QApplication.instance() or QApplication(sys.argv)
+
+        # Case 1: Startup with empty Siril -> delayed open -> switch image -> in-place edit -> keywords error resilience
+        ms1 = _DynamicMockSiril()
+        sui.launch_nebula_glass_studio(siril_iface=ms1, initial_tab=2, single_instance=False, lang="en")
+        app.processEvents()
+        win1 = next(w for w in app.topLevelWidgets() if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible())
+        try:
+            self.assertIsNone(win1.orig_pixels)
+            self.assertFalse(win1.btn_save_fits.isEnabled())
+
+            # User opens Ha_DBE.fit in Siril (even with broken keywords struct!)
+            ms1.single_loaded = True
+            ms1.pixels = img_ha.copy()
+            ms1.filename = "Ha_DBE.fit"
+            ms1.fail_keywords = True
+            ms1.header_str = "FILTER  = 'Ha' / narrowband\nINSTRUME= 'ZWO ASI294MM Pro'\n"
+            self.assertTrue(win1._check_siril_auto_sync(deep_check=False))
+            self.assertEqual(win1._image_source, "siril")
+            self.assertEqual(win1.filename, "Ha_DBE.fit")
+            self.assertTrue(win1.btn_save_fits.isEnabled())
+            self.assertEqual(win1.fits_ctx.filter_name, "Ha")
+
+            # User switches to OIII_DBE.fit in Siril -> auto-syncs automatically
+            ms1.pixels = img_o3.copy()
+            ms1.filename = "OIII_DBE.fit"
+            ms1.header_str = "FILTER  = 'OIII'\n"
+            self.assertTrue(win1._check_siril_auto_sync(deep_check=False))
+            self.assertEqual(win1.filename, "OIII_DBE.fit")
+            self.assertAlmostEqual(float(np.mean(win1.orig_pixels)), float(np.mean(img_o3)), places=5)
+
+            # User runs DBE / MTF in-place on the SAME OIII_DBE.fit -> deep_check detects pixel change and syncs!
+            ms1.pixels = (img_o3 + 0.05).astype(np.float32)
+            self.assertTrue(win1._check_siril_auto_sync(deep_check=True))
+            self.assertAlmostEqual(float(np.mean(win1.orig_pixels)), float(np.mean(img_o3 + 0.05)), places=5)
+        finally:
+            win1.close()
+            app.processEvents()
+
+        # Case 2: Siril has a Sequence loaded (is_image_loaded()==False, is_sequence_loaded()==True)
+        # Auto-sync loads frame #2 (idx=1) and Apply saves output FITS + calls siril.cmd('load', ...) with zero crash!
+        ms2 = _DynamicMockSiril()
+        ms2.seq_loaded = True
+        ms2.seq_current = 1
+        sui.launch_nebula_glass_studio(siril_iface=ms2, initial_tab=2, single_instance=False, lang="en")
+        app.processEvents()
+        win2 = next(w for w in app.topLevelWidgets() if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible())
+        errors2 = []
+        try:
+            win2._on_worker_failed = lambda m, tb: errors2.append(f"{m}\n{tb}")
+            self.assertEqual(win2._image_source, "siril_seq")
+            self.assertEqual(win2._siril_seq_frame, 1)
+            self.assertEqual(win2.fits_ctx.filter_name, "SII")
+            self.assertAlmostEqual(float(np.mean(win2.orig_pixels)), float(np.mean(img_s2_f1)), places=5)
+
+            win2._on_apply_clicked()
+            lp2 = QEventLoop()
+            win2._worker.finished.connect(lp2.quit)
+            QTimer.singleShot(30000, lp2.quit)
+            lp2.exec()
+            app.processEvents()
+
+            self.assertEqual(errors2, [], f"Sequence Apply failed: {errors2}")
+            self.assertEqual(win2._last_commit_mode, "disk_and_siril_load")
+            self.assertTrue(win2._last_saved_path and Path(win2._last_saved_path).is_file())
+            self.assertTrue(any(c[0] == "load" for c in ms2.cmd_calls))
+            self.assertTrue(ms2.single_loaded)
+            with fits.open(win2._last_saved_path, memmap=False) as hdul:
+                self.assertEqual(hdul[0].data.shape, (128, 128))
+                self.assertEqual(hdul[0].header.get("FILTER"), "SII")
+        finally:
+            win2.close()
+            app.processEvents()
+
+        # Case 3: Siril has NO image loaded & cmd('load') unavailable; user opens local .FIT and clicks Apply
+        # Must NEVER crash on undo_save_state(): image not loaded; must auto-save valid FITS & support Save .FIT!
+        local_in = test_dir / "local_sii_input.fit"
+        hdr_loc = fits.Header()
+        hdr_loc["FILTER"] = "SII"
+        fits.writeto(str(local_in), img_s2_f0, header=hdr_loc, overwrite=True)
+
+        ms3 = _DynamicMockSiril()
+        ms3.single_loaded = False
+        ms3.seq_loaded = False
+        ms3.allow_cmd_load = False
+        sui.launch_nebula_glass_studio(siril_iface=ms3, initial_tab=2, single_instance=False, lang="en")
+        app.processEvents()
+        win3 = next(w for w in app.topLevelWidgets() if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible())
+        errors3 = []
+        try:
+            win3._on_worker_failed = lambda m, tb: errors3.append(f"{m}\n{tb}")
+            win3._load_standalone_fits(str(local_in))
+            self.assertEqual(win3._image_source, "local")
+            self.assertTrue(win3.btn_save_fits.isEnabled())
+
+            win3._on_apply_clicked()
+            lp3 = QEventLoop()
+            win3._worker.finished.connect(lp3.quit)
+            QTimer.singleShot(30000, lp3.quit)
+            lp3.exec()
+            app.processEvents()
+
+            self.assertEqual(errors3, [], f"Local-mode Apply crashed: {errors3}")
+            self.assertEqual(win3._last_commit_mode, "disk_only")
+            self.assertTrue(win3._last_saved_path and Path(win3._last_saved_path).is_file())
+            self.assertEqual(len(ms3.undo_calls), 0)
+
+            # Verify explicit Save .FIT helper produces a valid FITS file with preserved header
+            manual_save = test_dir / "manual_export_copy.fit"
+            saved_p = win3._save_fits_to_path(manual_save, win3.orig_pixels, history_note="Manual Export Test")
+            self.assertTrue(saved_p.is_file())
+            with fits.open(str(saved_p), memmap=False) as hdul:
+                self.assertEqual(hdul[0].data.shape, (128, 128))
+                self.assertEqual(hdul[0].header.get("FILTER"), "SII")
+        finally:
+            win3.close()
+            app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -64,6 +64,31 @@ FONT_STACK_MONO = '"SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "Me
 _ACTIVE_STUDIO_WINDOW: Any = None
 
 
+def _siril_quoted_path(path: str) -> str:
+    """Quote a filesystem path for Siril `cmd('load', ...)` parsing (Windows & macOS safe)."""
+    return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _parse_fits_header_string(header_str: Optional[str]) -> Any:
+    """Parse a raw FITS header string returned by Siril into an `astropy.io.fits.Header`."""
+    if not header_str or not isinstance(header_str, str) or not header_str.strip():
+        return None
+    try:
+        from astropy.io import fits
+
+        return fits.Header.fromstring(header_str, sep="\n")
+    except Exception:
+        return None
+
+
+def _normalize_siril_array(arr: np.ndarray) -> np.ndarray:
+    """Ensure contiguous float32/uint16 array accepted by Siril `set_image_pixeldata()` & FITS I/O."""
+    out = np.asarray(arr)
+    if out.dtype == np.uint16:
+        return np.ascontiguousarray(out, dtype=np.uint16)
+    return np.ascontiguousarray(out, dtype=np.float32)
+
+
 def get_accelerator_checkbox_label(lang: str = "zh") -> str:
     """Return platform-aware GPU toggle label (Apple Silicon M-series vs NVIDIA CUDA vs DirectML)."""
     info = get_device_info(use_gpu=True)
@@ -525,7 +550,7 @@ def launch_nebula_glass_studio(
     Launch the NebulaGlass Studio PyQt6 Workstation (`initial_tab`: 0=BXT, 1=SXT, 2=NXT, 3=1-Click Pipeline).
     Works seamlessly inside Siril 1.4.x (`siril_iface` connected) OR as a standalone desktop FITS app!
     """
-    from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QThread, QTimer, pyqtSignal
+    from PyQt6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, QThread, QTimer, pyqtSignal
     from PyQt6.QtGui import (
         QColor,
         QFont,
@@ -824,8 +849,8 @@ def launch_nebula_glass_studio(
                     Qt.AlignmentFlag.AlignCenter,
                     tr(
                         self._lang,
-                        "🌌 尚未加载深空 FITS 图像\n\n请在 Siril 1.4 中打开 .fit 图像后点击上方「刷新图像」\n或直接点击右上角「打开本地 .FIT」进行独立预览测试",
-                        "🌌 No Deep-Sky FITS Image Loaded\n\nOpen a .fit image in Siril 1.4 and click 'Sync Siril' above,\nor click 'Open .FIT' at top-right for standalone preview & processing",
+                        "🌌 尚未加载深空 FITS 图像\n\n在 Siril 1.4 中打开 .fit 图像或序列后将自动实时同步\n也可点击右上角「打开 .FIT」加载本地文件处理并保存",
+                        "🌌 No Deep-Sky FITS Image Loaded\n\nOpen a .fit image or sequence in Siril 1.4 to auto-sync live,\nor click 'Open .FIT' at top-right to process & save a local file",
                     ),
                 )
                 return
@@ -1189,6 +1214,14 @@ def launch_nebula_glass_studio(
             self.preview_active: bool = False
             self._roi_preview_dirty: bool = False
             self._standalone_meta: dict = {}
+            self._image_source: str = "none"  # "none" | "siril" | "siril_seq" | "local"
+            self._siril_seq_frame: Optional[int] = None
+            self._siril_sync_sig: Optional[Tuple[Any, ...]] = None
+            self._siril_center_fp: Optional[Tuple[float, float, float]] = None
+            self._last_saved_path: Optional[str] = None
+            self._last_commit_mode: str = "none"
+            self._pipeline_stages_run: List[str] = []
+            self._sync_in_progress: bool = False
             self._ipc_server: Optional[QLocalServer] = None
             self._ipc_server_name: Optional[str] = None
 
@@ -1276,22 +1309,33 @@ def launch_nebula_glass_studio(
             self.hist_spark = HistogramSparkWidget()
             hdr_lay.addWidget(self.hist_spark)
 
-            # Utility Buttons (Reload Siril / Open Local FITS / Language Toggle / Cycle Studio Theme)
+            # Utility Buttons (Reload Siril / Open Local FITS / Language Toggle / Save FITS / Cycle Studio Theme)
             util_col = QVBoxLayout()
             util_col.setSpacing(5)
             u_top = QHBoxLayout()
             u_top.setSpacing(5)
             self.btn_reload = QPushButton("↻ 刷新 Siril")
+            self.btn_reload.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_open_fits = QPushButton("＋ 打开 .FIT")
+            self.btn_open_fits.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_lang = QPushButton("🌐 EN")
             self.btn_lang.setCursor(Qt.CursorShape.PointingHandCursor)
             u_top.addWidget(self.btn_reload)
             u_top.addWidget(self.btn_open_fits)
             u_top.addWidget(self.btn_lang)
 
-            self.btn_theme = QPushButton("✦ 主题: 深空黑曜石")
+            u_bot = QHBoxLayout()
+            u_bot.setSpacing(5)
+            self.btn_save_fits = QPushButton("💾 保存 .FIT")
+            self.btn_save_fits.setEnabled(False)
+            self.btn_save_fits.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_theme = QPushButton("✦ 黑曜石")
+            self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+            u_bot.addWidget(self.btn_save_fits)
+            u_bot.addWidget(self.btn_theme, 1)
+
             util_col.addLayout(u_top)
-            util_col.addWidget(self.btn_theme)
+            util_col.addLayout(u_bot)
             hdr_lay.addLayout(util_col)
 
             outer.addWidget(hdr_card)
@@ -1427,8 +1471,9 @@ def launch_nebula_glass_studio(
             # Wire global UI events
             self.btn_theme.clicked.connect(self._cycle_theme)
             self.btn_lang.clicked.connect(self._toggle_language)
-            self.btn_reload.clicked.connect(lambda: self._reload_from_siril(initial=False))
+            self.btn_reload.clicked.connect(lambda: self._reload_from_siril(initial=False, silent_if_empty=False))
             self.btn_open_fits.clicked.connect(self._open_local_fits_dialog)
+            self.btn_save_fits.clicked.connect(self._save_current_fits_dialog)
             self.chk_stf.toggled.connect(self.viewport.set_stf_enabled)
             self.chk_loupe.toggled.connect(self.viewport.set_loupe_enabled)
             self.btn_blink.pressed.connect(lambda: self.viewport.set_blink_original(True))
@@ -1462,6 +1507,14 @@ def launch_nebula_glass_studio(
                 self._reload_from_siril(initial=True)
             else:
                 self._refresh_hud_labels()
+
+            # Automatic live sync with Siril 1.4.x (detects opened/switched FITS images & sequences automatically)
+            self._sync_timer = QTimer(self)
+            self._sync_timer.setInterval(1500)
+            self._sync_timer.timeout.connect(lambda: self._check_siril_auto_sync(deep_check=False))
+            if self.siril is not None:
+                self._sync_timer.start()
+                QTimer.singleShot(350, lambda: self._check_siril_auto_sync(deep_check=True))
 
         # -----------------------------------------------------------------
         # Tool Pages Construction (Reusing verified panel logic with modern glass styling)
@@ -2194,8 +2247,16 @@ def launch_nebula_glass_studio(
             self.btn_open_fits.setToolTip(
                 tr(
                     lg,
-                    "独立加载本地 .fit / .fits 文件进行对比测试",
-                    "Open a local .fit / .fits file for standalone preview & processing",
+                    "加载本地 .fit / .fits 文件（若 Siril 当前无图将自动同步载入 Siril）",
+                    "Open a local .fit / .fits file (auto-loads into Siril when Siril viewport is empty)",
+                )
+            )
+            self.btn_save_fits.setText(tr(lg, "💾 保存 .FIT", "💾 Save .FIT"))
+            self.btn_save_fits.setToolTip(
+                tr(
+                    lg,
+                    "将当前/处理后的 32-bit FITS 图像及完整 FITS 头文件保存到磁盘",
+                    "Save current or processed 32-bit FITS image with full FITS header to disk",
                 )
             )
             self.btn_lang.setText("🌐 中文" if lg == "en" else "🌐 EN")
@@ -2581,15 +2642,15 @@ def launch_nebula_glass_studio(
             self.viewport.set_theme(th)
             if self._lang == "en":
                 labels = {
-                    "obsidian": "✦ Theme: Deep Obsidian",
-                    "night_red": "● Theme: Night-Vision Red",
-                    "daylight": "☀ Theme: Starlight White",
+                    "obsidian": "✦ Obsidian",
+                    "night_red": "● Night Red",
+                    "daylight": "☀ Starlight",
                 }
             else:
                 labels = {
-                    "obsidian": "✦ 主题: 深空黑曜石",
-                    "night_red": "● 主题: 暗夜红光护眼",
-                    "daylight": "☀ 主题: 极简星光白",
+                    "obsidian": "✦ 黑曜石",
+                    "night_red": "● 暗夜红",
+                    "daylight": "☀ 星光白",
                 }
             self.btn_theme.setText(labels.get(th, "✦ Theme"))
             self._refresh_hud_labels()
@@ -2708,71 +2769,489 @@ def launch_nebula_glass_studio(
                 )
 
         # -----------------------------------------------------------------
-        # FITS Loading (Siril Live Shared Memory + Standalone Desktop FITS)
+        # FITS Loading, Live Siril Auto-Sync (Single Image + Sequence) & Safe Save
         # -----------------------------------------------------------------
-        def _reload_from_siril(self, initial: bool = False) -> None:
-            if self._worker is not None and self._worker.isRunning():
-                return
+        def _siril_has_single_image(self) -> bool:
             if self.siril is None:
-                if not initial:
+                return False
+            try:
+                return bool(self.siril.is_image_loaded())
+            except Exception:
+                return False
+
+        def _siril_has_sequence(self) -> bool:
+            if self.siril is None or not hasattr(self.siril, "is_sequence_loaded"):
+                return False
+            try:
+                return bool(self.siril.is_sequence_loaded())
+            except Exception:
+                return False
+
+        def _probe_siril_center_fingerprint(
+            self, arr_shape: Optional[Tuple[int, ...]]
+        ) -> Optional[Tuple[float, float, float]]:
+            if self.siril is None or arr_shape is None or len(arr_shape) not in (2, 3):
+                return None
+            h, w = int(arr_shape[-2]), int(arr_shape[-1])
+            if h <= 0 or w <= 0:
+                return None
+            rw, rh = min(64, w), min(64, h)
+            cx, cy = (w - rw) // 2, (h - rh) // 2
+            try:
+                patch = self.siril.get_image_pixeldata(shape=[cx, cy, rw, rh])
+            except Exception:
+                return None
+            if patch is None:
+                return None
+            p32 = np.asarray(patch, dtype=np.float32)
+            if p32.size == 0:
+                return None
+            return (
+                round(float(np.mean(p32)), 7),
+                round(float(np.std(p32)), 7),
+                round(float(np.max(p32)), 7),
+            )
+
+        def _probe_siril_signature(self, include_seq_frame: bool = False) -> Tuple[Any, ...]:
+            if self.siril is None:
+                return ("none",)
+            if self._siril_has_single_image():
+                fn = ""
+                try:
+                    fn = str(self.siril.get_image_filename() or "")
+                except Exception:
+                    fn = ""
+                shp = None
+                if hasattr(self.siril, "get_image_shape"):
+                    try:
+                        shp = self.siril.get_image_shape()
+                    except Exception:
+                        shp = None
+                return ("siril", fn, shp)
+            if self._siril_has_sequence():
+                if include_seq_frame and hasattr(self.siril, "get_seq"):
+                    try:
+                        seq = self.siril.get_seq()
+                        if seq is not None:
+                            cur = max(0, int(getattr(seq, "current", 0)))
+                            sname = str(getattr(seq, "seqname", "") or "")
+                            return (
+                                "siril_seq",
+                                sname,
+                                cur,
+                                int(getattr(seq, "rx", 0)),
+                                int(getattr(seq, "ry", 0)),
+                            )
+                    except Exception:
+                        pass
+                return ("siril_seq_present",)
+            return ("none",)
+
+        def _check_siril_auto_sync(self, deep_check: bool = False) -> bool:
+            """Automatically sync when the user opens, switches, or edits a FITS image/sequence in Siril."""
+            if self.siril is None or self._sync_in_progress:
+                return False
+            if (self._worker is not None and self._worker.isRunning()) or (
+                self._batch_worker is not None and self._batch_worker.isRunning()
+            ):
+                return False
+            if self._roi_preview_dirty:
+                return False
+
+            self._sync_in_progress = True
+            try:
+                sig = self._probe_siril_signature(include_seq_frame=deep_check)
+                kind = sig[0]
+                if kind == "siril":
+                    if self._image_source == "local":
+                        # Only override an intentionally opened local FITS when Siril switches to a NEW image
+                        if sig != self._siril_sync_sig:
+                            return self._reload_from_siril(initial=False, silent_if_empty=True)
+                        return False
+                    if (
+                        self._image_source != "siril"
+                        or self.orig_pixels is None
+                        or sig != self._siril_sync_sig
+                    ):
+                        return self._reload_from_siril(initial=(self.orig_pixels is None), silent_if_empty=True)
+                    if deep_check and self.orig_pixels is not None:
+                        curr_fp = self._probe_siril_center_fingerprint(self.orig_pixels.shape)
+                        if (
+                            curr_fp is not None
+                            and self._siril_center_fp is not None
+                            and curr_fp != self._siril_center_fp
+                        ):
+                            return self._reload_from_siril(initial=False, silent_if_empty=True)
+                    return False
+
+                if kind in ("siril_seq", "siril_seq_present"):
+                    if self._image_source == "local":
+                        if kind == "siril_seq" and sig != self._siril_sync_sig:
+                            return self._reload_from_siril(initial=False, silent_if_empty=True)
+                        return False
+                    if self._image_source != "siril_seq" or self.orig_pixels is None:
+                        return self._reload_from_siril(initial=(self.orig_pixels is None), silent_if_empty=True)
+                    if kind == "siril_seq" and sig != self._siril_sync_sig:
+                        return self._reload_from_siril(initial=False, silent_if_empty=True)
+                    return False
+
+                # Siril currently has neither single image nor sequence loaded:
+                # Never wipe an already-loaded local FITS; just mark signature so next Siril open auto-syncs!
+                if self._image_source in ("siril", "siril_seq"):
+                    self._siril_sync_sig = ("none",)
+                return False
+            except Exception:
+                return False
+            finally:
+                self._sync_in_progress = False
+
+        def _reload_from_siril(self, initial: bool = False, silent_if_empty: bool = False) -> bool:
+            if self._worker is not None and self._worker.isRunning():
+                return False
+            if self.siril is None:
+                if not initial and not silent_if_empty:
                     self._open_local_fits_dialog()
-                return
-            if not initial and self.preview_active:
+                return False
+            if not initial and self.preview_active and self._roi_preview_dirty:
                 self._restore_original_preview(silent=True)
 
-            try:
-                loaded = bool(self.siril.is_image_loaded())
-            except Exception:
-                loaded = False
-            if not loaded:
+            pixels = None
+            loaded_mode = "none"
+            seq_frame_idx: Optional[int] = None
+            seq_sig: Optional[Tuple[Any, ...]] = None
+            kw_obj: Any = None
+            hdr_str: Optional[str] = None
+            hdr_obj: Any = None
+            fname: Optional[str] = None
+
+            # 1. Primary path: Siril active single image
+            has_single = self._siril_has_single_image()
+            if has_single:
+                try:
+                    pixels = self.siril.get_image_pixeldata()
+                except Exception:
+                    pixels = None
+                if pixels is not None and getattr(pixels, "size", 0) > 0:
+                    loaded_mode = "siril"
+                    try:
+                        kw_obj = self.siril.get_image_keywords()
+                    except Exception:
+                        kw_obj = None
+                    try:
+                        hdr_str = self.siril.get_image_fits_header(return_as="str")
+                    except Exception:
+                        hdr_str = None
+                    hdr_obj = _parse_fits_header_string(hdr_str)
+                    try:
+                        fname = self.siril.get_image_filename()
+                    except Exception:
+                        fname = None
+
+            # 2. Fallback path A: Active Siril sequence frame (`is_image_loaded()==False`, `is_sequence_loaded()==True`)
+            if loaded_mode == "none" and self._siril_has_sequence():
+                try:
+                    seq = self.siril.get_seq() if hasattr(self.siril, "get_seq") else None
+                    frame_idx = max(0, int(getattr(seq, "current", 0))) if seq is not None else 0
+                    num_frames = int(getattr(seq, "number", 0)) if seq is not None else 0
+                    if num_frames > 0:
+                        frame_idx = min(frame_idx, num_frames - 1)
+                    if hasattr(self.siril, "get_seq_frame_pixeldata"):
+                        pixels = self.siril.get_seq_frame_pixeldata(frame_idx)
+                    if pixels is not None and getattr(pixels, "size", 0) > 0:
+                        loaded_mode = "siril_seq"
+                        seq_frame_idx = frame_idx
+                        if hasattr(self.siril, "get_seq_frame_header"):
+                            try:
+                                hdr_str = self.siril.get_seq_frame_header(frame_idx, return_as="str")
+                            except Exception:
+                                hdr_str = None
+                        hdr_obj = _parse_fits_header_string(hdr_str)
+                        if hasattr(self.siril, "get_seq_frame_filename"):
+                            try:
+                                fname = self.siril.get_seq_frame_filename(frame_idx)
+                            except Exception:
+                                fname = None
+                        if not fname and seq is not None:
+                            fname = str(getattr(seq, "seqname", "") or f"seq_frame_{frame_idx + 1}.fit")
+                        seq_sig = (
+                            "siril_seq",
+                            str(getattr(seq, "seqname", "") or ""),
+                            frame_idx,
+                            int(getattr(seq, "rx", 0)),
+                            int(getattr(seq, "ry", 0)),
+                        )
+                except Exception:
+                    pixels = None
+                    loaded_mode = "none"
+
+            # 3. Fallback path B: Direct `get_image_pixeldata()` probe in case `is_image_loaded()` raised transiently
+            if loaded_mode == "none" and not has_single:
+                try:
+                    probe_px = self.siril.get_image_pixeldata()
+                    if probe_px is not None and getattr(probe_px, "size", 0) > 0:
+                        pixels = probe_px
+                        loaded_mode = "siril"
+                        try:
+                            kw_obj = self.siril.get_image_keywords()
+                        except Exception:
+                            kw_obj = None
+                        try:
+                            hdr_str = self.siril.get_image_fits_header(return_as="str")
+                        except Exception:
+                            hdr_str = None
+                        hdr_obj = _parse_fits_header_string(hdr_str)
+                        try:
+                            fname = self.siril.get_image_filename()
+                        except Exception:
+                            fname = None
+                except Exception:
+                    pass
+
+            if loaded_mode == "none" or pixels is None or getattr(pixels, "size", 0) == 0:
+                if silent_if_empty and self.orig_pixels is not None:
+                    return False
                 self.orig_pixels = None
+                self.viewport_pixels = None
                 self.fits_ctx = None
+                self._image_source = "none"
+                self._siril_seq_frame = None
+                self._siril_sync_sig = ("none",)
+                self._siril_center_fp = None
+                self.btn_save_fits.setEnabled(False)
                 self.viewport.set_images(None, None)
                 self._refresh_hud_labels()
-                return
+                if not initial and not silent_if_empty:
+                    self.progress_bar.setValue(0)
+                    self.progress_bar.setFormat(
+                        tr(
+                            self._lang,
+                            "Siril 当前未打开图像 — 请在 Siril 打开 .fit（会自动同步）或点击「打开 .FIT」",
+                            "No active image in Siril — open a .fit in Siril (auto-syncs) or click 'Open .FIT'",
+                        )
+                    )
+                return False
 
-            self.keywords = self.siril.get_image_keywords()
-            try:
-                self.header_str = self.siril.get_image_fits_header(return_as="str")
-            except Exception:
-                self.header_str = None
-            try:
-                self.filename = self.siril.get_image_filename()
-            except Exception:
-                self.filename = None
-
-            pixels = self.siril.get_image_pixeldata()
-            self.orig_pixels = pixels.copy()
-            self.viewport_pixels = pixels.copy()
+            self.keywords = kw_obj
+            self.header_str = hdr_str
+            self.header_obj = hdr_obj
+            self.filename = fname
+            self._image_source = loaded_mode
+            self._siril_seq_frame = seq_frame_idx
+            self.orig_pixels = _normalize_siril_array(pixels).copy()
+            self.viewport_pixels = self.orig_pixels.copy()
             self.preview_active = False
+            self._roi_preview_dirty = False
             self.btn_reset.setEnabled(False)
+            self.btn_save_fits.setEnabled(True)
             self.cached_siril_stars = None
 
-            self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
+            hdr_dict = dict(self.header_obj) if self.header_obj is not None else None
+            self.fits_ctx = analyze_fits_context(
+                self.orig_pixels,
+                keywords=self.keywords,
+                header_dict=hdr_dict,
+            )
             default_stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename)
             self.sxt_panel.set_default_stars_path_hint(default_stars_fp)
+
+            if loaded_mode == "siril":
+                self._siril_sync_sig = self._probe_siril_signature(include_seq_frame=False)
+                self._siril_center_fp = self._probe_siril_center_fingerprint(self.orig_pixels.shape)
+            else:
+                self._siril_sync_sig = seq_sig or ("siril_seq_present",)
+                self._siril_center_fp = None
 
             # Single-file mode prioritizes Universal Balanced generality unless explicit FITS FILTER header exists
             if initial and getattr(self.fits_ctx, "channel_band", "Universal") != "Universal":
                 self._apply_recommended_workflow()
                 self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
                 self._update_pipeline_cards()
+
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(
-                tr(
-                    self._lang,
-                    "Siril FITS 图像已同步 • 可点击「极速预览对比」拖动拉帘检视细节",
-                    "Siril FITS image synced • Click 'Preview ROI' to inspect Before/After split curtain",
+            disp_name = Path(str(self.filename)).name if self.filename else "Siril FITS"
+            if loaded_mode == "siril_seq":
+                f_no = (seq_frame_idx or 0) + 1
+                self.progress_bar.setFormat(
+                    tr(
+                        self._lang,
+                        f"已自动同步 Siril 序列帧 #{f_no}: {disp_name} • 应用后将保存并载入 Siril",
+                        f"Synced Siril sequence frame #{f_no}: {disp_name} • Apply saves & loads into Siril",
+                    )
                 )
+            else:
+                self.progress_bar.setFormat(
+                    tr(
+                        self._lang,
+                        f"已自动同步 Siril 图像: {disp_name} • 可点击预览对比或直接应用",
+                        f"Synced Siril FITS: {disp_name} • Click 'Preview ROI' or 'Apply'",
+                    )
+                )
+            return True
+
+        def _resolve_default_save_path(self, suffix_tag: str = "sc") -> Path:
+            out_dir: Optional[Path] = None
+            stem = "sc_astra_image"
+            if self.filename and str(self.filename).strip():
+                p_fn = Path(str(self.filename).strip())
+                clean_stem = p_fn.stem
+                while clean_stem.lower().endswith((".fit", ".fits", ".fts")):
+                    clean_stem = Path(clean_stem).stem
+                if clean_stem:
+                    stem = clean_stem
+                if p_fn.is_absolute() and p_fn.parent.is_dir():
+                    out_dir = p_fn.parent
+
+            if out_dir is None and self.siril is not None:
+                try:
+                    wd = self.siril.get_siril_wd()
+                    if wd and Path(wd).is_dir():
+                        out_dir = Path(wd)
+                except Exception:
+                    pass
+
+            if out_dir is None:
+                out_dir = Path.cwd()
+
+            tag = suffix_tag.strip("_")
+            if tag and not stem.lower().endswith(f"_{tag.lower()}"):
+                out_name = f"{stem}_{tag}.fit"
+            else:
+                out_name = f"{stem}.fit"
+            return out_dir / out_name
+
+        def _build_export_fits_header(self, pixels: np.ndarray, history_note: str = "") -> Any:
+            from astropy.io import fits
+
+            hdr = None
+            if self.header_obj is not None:
+                try:
+                    hdr = self.header_obj.copy()
+                except Exception:
+                    hdr = None
+            if hdr is None and self.header_str:
+                hdr = _parse_fits_header_string(self.header_str)
+            if hdr is None:
+                hdr = fits.Header()
+
+            # Remove BSCALE/BZERO when writing float32 so Astropy never applies stale integer scaling
+            if pixels.dtype != np.uint16:
+                for k_drop in ("BSCALE", "BZERO", "BLANK"):
+                    if k_drop in hdr:
+                        try:
+                            del hdr[k_drop]
+                        except Exception:
+                            pass
+
+            if history_note:
+                try:
+                    hdr.add_history(history_note)
+                except Exception:
+                    pass
+            return hdr
+
+        def _save_fits_to_path(
+            self,
+            out_path: Path,
+            pixels: np.ndarray,
+            history_note: str = "Processed with SC_Astra v4 NebulaGlass Studio",
+        ) -> Path:
+            from astropy.io import fits
+
+            out_path = Path(out_path)
+            if out_path.suffix.lower() not in (".fit", ".fits", ".fts"):
+                out_path = out_path.with_suffix(".fit")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            arr = _normalize_siril_array(pixels)
+            hdr = self._build_export_fits_header(arr, history_note=history_note)
+            fits.writeto(str(out_path), arr, header=hdr, overwrite=True)
+            return out_path
+
+        def _try_load_into_siril(self, fits_path: Path) -> bool:
+            if self.siril is None or not hasattr(self.siril, "cmd"):
+                return False
+            try:
+                self.siril.cmd("load", _siril_quoted_path(str(fits_path)))
+                return self._siril_has_single_image()
+            except Exception:
+                return False
+
+        def _save_current_fits_dialog(self) -> None:
+            if self.orig_pixels is None:
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "尚未加载图像", "No FITS Image Loaded"),
+                    tr(
+                        self._lang,
+                        "当前没有可保存的 FITS 图像，请先在 Siril 打开图像或点击「打开 .FIT」。",
+                        "No FITS image is loaded to save. Open a FITS image in Siril or click 'Open .FIT'.",
+                    ),
+                )
+                return
+            default_fp = self._resolve_default_save_path("sc")
+            fp, _ = QFileDialog.getSaveFileName(
+                self,
+                tr(self._lang, "保存深空 FITS 图像 (.fit)", "Save Deep-Sky FITS Image (.fit)"),
+                str(default_fp),
+                "FITS Astronomical Images (*.fit *.fits *.fts);;All Files (*)",
             )
+            if not fp:
+                return
+            try:
+                saved = self._save_fits_to_path(
+                    Path(fp),
+                    self.orig_pixels,
+                    history_note="Saved from SC_Astra v4 NebulaGlass Studio",
+                )
+                self._last_saved_path = str(saved)
+                loaded_msg_zh = ""
+                loaded_msg_en = ""
+                if self.siril is not None and not self._siril_has_single_image():
+                    if self._try_load_into_siril(saved):
+                        self._image_source = "siril"
+                        self.filename = str(saved)
+                        self._siril_sync_sig = self._probe_siril_signature(include_seq_frame=False)
+                        self._siril_center_fp = self._probe_siril_center_fingerprint(self.orig_pixels.shape)
+                        loaded_msg_zh = " 并已同步载入 Siril"
+                        loaded_msg_en = " & loaded into Siril"
+                self.progress_bar.setValue(100)
+                self.progress_bar.setFormat(
+                    tr(
+                        self._lang,
+                        f"💾 已保存 FITS: {saved.name}{loaded_msg_zh}",
+                        f"💾 Saved FITS: {saved.name}{loaded_msg_en}",
+                    )
+                )
+                if self.siril is not None:
+                    try:
+                        self.siril.log(f"[SC_Astra] Saved FITS image: {saved}")
+                    except Exception:
+                        pass
+            except Exception as exc:
+                QMessageBox.critical(
+                    self,
+                    tr(self._lang, "保存 FITS 失败", "Failed to Save FITS"),
+                    tr(
+                        self._lang,
+                        f"无法保存 FITS 文件到:\n{fp}\n\n错误详情:\n{exc}",
+                        f"Could not save FITS file to:\n{fp}\n\nDetails:\n{exc}",
+                    ),
+                )
 
         def _open_local_fits_dialog(self) -> None:
+            start_dir = str(Path.home())
+            if self.siril is not None:
+                try:
+                    wd = self.siril.get_siril_wd()
+                    if wd and Path(wd).is_dir():
+                        start_dir = str(wd)
+                except Exception:
+                    pass
             fp, _ = QFileDialog.getOpenFileName(
                 self,
                 tr(self._lang, "打开深空 FITS 图像 (.fit / .fits)", "Open Deep-Sky FITS Image (.fit / .fits)"),
-                str(Path.home()),
+                start_dir,
                 "FITS Astronomical Images (*.fit *.fits *.fts);;All Files (*)",
             )
             if fp:
@@ -2782,11 +3261,20 @@ def launch_nebula_glass_studio(
             pixels, header, meta = mod_bxt.load_fits_file(fp)
             self.filename = fp
             self.header_obj = header
+            try:
+                self.header_str = header.tostring(sep="\n") if header is not None else None
+            except Exception:
+                self.header_str = None
+            self.keywords = None
             self._standalone_meta = meta
-            self.orig_pixels = pixels.copy()
-            self.viewport_pixels = pixels.copy()
+            self._image_source = "local"
+            self._siril_seq_frame = None
+            self.orig_pixels = _normalize_siril_array(pixels).copy()
+            self.viewport_pixels = self.orig_pixels.copy()
             self.preview_active = False
+            self._roi_preview_dirty = False
             self.btn_reset.setEnabled(False)
+            self.btn_save_fits.setEnabled(True)
             self.cached_siril_stars = None
             self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(header))
             out_stars = str(Path(fp).parent / f"stars_{Path(fp).stem}.fit")
@@ -2795,12 +3283,43 @@ def launch_nebula_glass_studio(
                 self._apply_recommended_workflow()
                 self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
                 self._update_pipeline_cards()
+
+            # If connected to Siril and Siril has nothing loaded yet, load it into Siril automatically!
+            loaded_into_siril = False
+            if (
+                self.siril is not None
+                and not self._siril_has_single_image()
+                and not self._siril_has_sequence()
+            ):
+                if self._try_load_into_siril(Path(fp)):
+                    loaded_into_siril = True
+                    self._image_source = "siril"
+                    self._siril_sync_sig = self._probe_siril_signature(include_seq_frame=False)
+                    self._siril_center_fp = self._probe_siril_center_fingerprint(self.orig_pixels.shape)
+            if not loaded_into_siril and self.siril is not None:
+                # Snapshot Siril's current state so the 1.5s poll respects this local file until Siril opens a new image
+                self._siril_sync_sig = self._probe_siril_signature(include_seq_frame=False)
+                self._siril_center_fp = None
+
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(
-                tr(self._lang, f"已加载本地 FITS: {Path(fp).name}", f"Loaded local FITS: {Path(fp).name}")
-            )
+            if loaded_into_siril:
+                self.progress_bar.setFormat(
+                    tr(
+                        self._lang,
+                        f"已打开并同步到 Siril: {Path(fp).name}",
+                        f"Opened & synced into Siril: {Path(fp).name}",
+                    )
+                )
+            else:
+                self.progress_bar.setFormat(
+                    tr(
+                        self._lang,
+                        f"已加载本地 FITS: {Path(fp).name} (应用后自动保存新 .fit 文件)",
+                        f"Loaded local FITS: {Path(fp).name} (Apply auto-saves output .fit)",
+                    )
+                )
 
         # -----------------------------------------------------------------
         # ROI Split-Screen Preview & Full-Frame Siril Execution
@@ -2829,12 +3348,18 @@ def launch_nebula_glass_studio(
             self.btn_cancel.setEnabled(busy)
             self.btn_reload.setEnabled(not busy)
             self.btn_open_fits.setEnabled(not busy)
+            self.btn_save_fits.setEnabled((not busy) and (self.orig_pixels is not None))
             self.stack.setEnabled(not busy)
 
         def _on_preview_clicked(self) -> None:
             if self.stack.currentIndex() == 4:
                 self._rebuild_batch_table()
                 return
+            if self.siril is not None:
+                if self.orig_pixels is None:
+                    self._reload_from_siril(initial=True, silent_if_empty=True)
+                elif self._image_source in ("siril", "siril_seq") and not self._roi_preview_dirty:
+                    self._check_siril_auto_sync(deep_check=True)
             if self.orig_pixels is None:
                 QMessageBox.warning(
                     self,
@@ -2860,10 +3385,14 @@ def launch_nebula_glass_studio(
                 return
 
             ref_view = self.viewport_pixels if self.viewport_pixels is not None else self.orig_pixels
-            if self.siril is not None:
+            if (
+                self.siril is not None
+                and self._image_source == "siril"
+                and self._siril_has_single_image()
+            ):
                 x0, y0, w, h, _ = mod_bxt.resolve_siril_roi_coords(self.siril, ref_view)
             else:
-                # Center 512x512 ROI for fast standalone preview
+                # Center 512x512 ROI for fast standalone / sequence preview
                 ih = ref_view.shape[-2]
                 iw = ref_view.shape[-1]
                 w, h = min(512, iw), min(512, ih)
@@ -2905,10 +3434,15 @@ def launch_nebula_glass_studio(
         def _restore_original_preview(self, silent: bool = False) -> None:
             if self.orig_pixels is None:
                 return
-            if self.siril is not None and self._roi_preview_dirty:
+            if (
+                self.siril is not None
+                and self._image_source == "siril"
+                and self._roi_preview_dirty
+                and self._siril_has_single_image()
+            ):
                 try:
                     with self.siril.image_lock():
-                        self.siril.set_image_pixeldata(self.orig_pixels)
+                        self.siril.set_image_pixeldata(_normalize_siril_array(self.orig_pixels))
                 except Exception:
                     pass
             self.viewport_pixels = self.orig_pixels.copy()
@@ -2927,12 +3461,33 @@ def launch_nebula_glass_studio(
             if self.stack.currentIndex() == 4:
                 self._start_batch_queue()
                 return
+            if self.siril is not None:
+                if self.orig_pixels is None:
+                    self._reload_from_siril(initial=True, silent_if_empty=True)
+                elif self._image_source in ("siril", "siril_seq") and not self._roi_preview_dirty:
+                    self._check_siril_auto_sync(deep_check=True)
             if self.orig_pixels is None:
-                QMessageBox.warning(self, "尚未加载图像", "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。")
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "尚未加载图像", "No FITS Image Loaded"),
+                    tr(
+                        self._lang,
+                        "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。",
+                        "Please open a .fit image in Siril first or click 'Open .FIT'.",
+                    ),
+                )
                 return
             stages = self._active_stages()
             if not stages:
-                QMessageBox.warning(self, "未选择模块", "请至少勾选一个处理阶段。")
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "未选择模块", "No Processing Stage Selected"),
+                    tr(
+                        self._lang,
+                        "请至少勾选一个处理阶段 (BlurX / StarX / NoiseX)。",
+                        "Please select at least one stage (BlurX / StarX / NoiseX).",
+                    ),
+                )
                 return
 
             if self._roi_preview_dirty and self.siril is not None:
@@ -2940,9 +3495,11 @@ def launch_nebula_glass_studio(
 
             self._exec_kind = "pipeline_step"
             self._pipeline_queue = list(stages)
+            self._pipeline_stages_run = []
             self._pipeline_total = len(stages)
             self._pipeline_step_idx = 0
             self._pipeline_t0 = time.perf_counter()
+            self._last_commit_mode = "none"
             self._before_pipeline_snapshot = self.orig_pixels.copy()
             self._set_busy(True)
             self._launch_next_stage()
@@ -2961,17 +3518,15 @@ def launch_nebula_glass_studio(
                 )
                 self._refresh_hud_labels()
                 self.progress_bar.setValue(100)
-                if self.siril is None and self.filename:
-                    self.progress_bar.setFormat(
-                        tr(
-                            self._lang,
-                            f"✦ 全图处理完成 ({dt:.2f}s) • 左右拖动右侧拉帘对比前后效果",
-                            f"✦ Full-image processing complete ({dt:.2f}s) • Drag the split curtain on the right to compare",
-                        )
-                    )
-                else:
+                if self.siril is not None:
                     try:
                         self.siril.reset_progress()
+                    except Exception:
+                        pass
+
+                saved_name = Path(self._last_saved_path).name if self._last_saved_path else ""
+                if self._last_commit_mode == "siril_live" and self.siril is not None:
+                    try:
                         self.siril.log(
                             tr(
                                 self._lang,
@@ -3002,13 +3557,58 @@ def launch_nebula_glass_studio(
                                 f"✦ Full-image complete ({dt:.2f}s) • Committed to Siril (Ctrl+Z undo ready)",
                             )
                         )
+                elif self._last_commit_mode == "disk_and_siril_load":
+                    if self.siril is not None:
+                        try:
+                            self.siril.log(
+                                f"[SC_Astra] Full-image complete ({dt:.2f}s) — saved '{self._last_saved_path}' and loaded into Siril.",
+                                mod_bxt.s.LogColor.GREEN if getattr(mod_bxt, "s", None) is not None else None,
+                            )
+                        except Exception:
+                            pass
+                    self.progress_bar.setFormat(
+                        tr(
+                            self._lang,
+                            f"✦ 完成 ({dt:.2f}s) • 已保存 {saved_name} 并载入 Siril (可点「保存 .FIT」另存)",
+                            f"✦ Complete ({dt:.2f}s) • Saved {saved_name} & loaded into Siril (use 'Save .FIT' to export)",
+                        )
+                    )
+                elif self._last_saved_path:
+                    if self.siril is not None:
+                        try:
+                            self.siril.log(
+                                f"[SC_Astra] Full-image complete ({dt:.2f}s) — saved output FITS: {self._last_saved_path}"
+                            )
+                        except Exception:
+                            pass
+                    self.progress_bar.setFormat(
+                        tr(
+                            self._lang,
+                            f"✦ 全图处理完成 ({dt:.2f}s) • 已自动保存至 {saved_name} (可点「保存 .FIT」另存)",
+                            f"✦ Complete ({dt:.2f}s) • Auto-saved to {saved_name} (click 'Save .FIT' to Save As)",
+                        )
+                    )
+                else:
+                    self.progress_bar.setFormat(
+                        tr(
+                            self._lang,
+                            f"✦ 全图处理完成 ({dt:.2f}s) • 可点击「保存 .FIT」导出或拖动拉帘对比",
+                            f"✦ Full-image complete ({dt:.2f}s) • Click 'Save .FIT' to export or drag curtain to compare",
+                        )
+                    )
                 return
 
             st = self._pipeline_queue.pop(0)
             self._current_stage = st
             bxt_p = self.bxt_panel.get_params()
             stars = None
-            if st == "bxt" and bxt_p.auto_psf and self.siril is not None:
+            if (
+                st == "bxt"
+                and bxt_p.auto_psf
+                and self.siril is not None
+                and self._image_source == "siril"
+                and self._siril_has_single_image()
+            ):
                 try:
                     if self.cached_siril_stars is None:
                         self.cached_siril_stars = self.siril.get_image_stars()
@@ -3184,7 +3784,7 @@ def launch_nebula_glass_studio(
 
         def _on_worker_finished(self, result_arr: object, stars_arr: object, _info: dict, dt: float) -> None:
             try:
-                res_np = np.asarray(result_arr)
+                res_np = _normalize_siril_array(np.asarray(result_arr))
 
                 if self._exec_kind == "roi":
                     self._set_busy(False)
@@ -3196,10 +3796,14 @@ def launch_nebula_glass_studio(
                     preview_buf = self.orig_pixels.copy()
                     preview_buf[..., y0 : y0 + h, x0 : x0 + w] = trimmed
 
-                    if self.siril is not None:
+                    if (
+                        self.siril is not None
+                        and self._image_source == "siril"
+                        and self._siril_has_single_image()
+                    ):
                         try:
                             with self.siril.image_lock():
-                                self.siril.set_image_pixeldata(preview_buf)
+                                self.siril.set_image_pixeldata(_normalize_siril_array(preview_buf))
                             self.siril.reset_progress()
                         except Exception:
                             pass
@@ -3224,43 +3828,101 @@ def launch_nebula_glass_studio(
                     )
                     return
 
-                # Full-frame pipeline step commit
+                # Full-frame pipeline step commit (live Siril in-place OR crash-free disk save + Siril load)
                 st = self._current_stage
+                self._pipeline_stages_run.append(st)
                 undo_map = {
                     "bxt": mod_suite.UNDO_BXT_SUITE,
                     "sxt": mod_suite.UNDO_SXT_SUITE,
                     "nxt": mod_suite.UNDO_NXT_SUITE,
                 }
-                if self.siril is not None:
+                committed_live = False
+                if (
+                    self.siril is not None
+                    and self._image_source == "siril"
+                    and self._siril_has_single_image()
+                ):
                     try:
                         with self.siril.image_lock():
                             self.siril.undo_save_state(undo_map.get(st, "SC_Astra Studio"))
                             self.siril.set_image_pixeldata(res_np)
+                        committed_live = True
+                        self._last_commit_mode = "siril_live"
                     except Exception as exc:
-                        self._on_worker_failed(f"写回 Siril 图像失败: {exc}", traceback.format_exc())
-                        return
-
-                    if st == "sxt" and self.sxt_panel.get_params().generate_stars and stars_arr is not None:
+                        committed_live = False
                         try:
-                            custom_fp = self.sxt_panel.custom_stars_path()
-                            stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename, custom_fp)
-                            mod_sxt.save_siril_star_layer(
-                                self.siril,
-                                np.asarray(stars_arr),
-                                header_str=self.header_str,
-                                stars_filepath=stars_fp,
-                                unscreen_stars=self.sxt_panel.get_params().unscreen_stars,
+                            self.siril.log(
+                                f"[SC_Astra] Live Siril commit skipped ({exc}); auto-saving processed FITS instead."
                             )
                         except Exception:
                             pass
 
+                # Save extracted StarX star layer in ALL modes (live Siril, sequence, or local FITS)
+                if st == "sxt" and self.sxt_panel.get_params().generate_stars and stars_arr is not None:
+                    try:
+                        custom_fp = self.sxt_panel.custom_stars_path()
+                        if custom_fp and custom_fp.strip():
+                            stars_fp = custom_fp.strip()
+                        elif not committed_live and self.filename and Path(str(self.filename)).is_absolute():
+                            p_in = Path(str(self.filename))
+                            stars_fp = str(p_in.parent / f"stars_{p_in.stem}.fit")
+                        else:
+                            stars_fp, _ = mod_sxt.compute_siril_stars_filepath(
+                                self.siril, self.filename, custom_fp
+                            )
+                        mod_sxt.save_siril_star_layer(
+                            self.siril if committed_live else None,
+                            _normalize_siril_array(np.asarray(stars_arr)),
+                            header_str=self.header_str,
+                            stars_filepath=stars_fp,
+                            unscreen_stars=self.sxt_panel.get_params().unscreen_stars,
+                        )
+                    except Exception:
+                        pass
+
                 self.orig_pixels = res_np.copy()
                 self.viewport_pixels = res_np.copy()
                 self.cached_siril_stars = None
-                if self.siril is not None:
-                    self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
-                elif self.header_obj is not None:
-                    self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(self.header_obj))
+                self.btn_save_fits.setEnabled(True)
+
+                hdr_dict = dict(self.header_obj) if self.header_obj is not None else None
+                self.fits_ctx = analyze_fits_context(
+                    self.orig_pixels,
+                    keywords=self.keywords,
+                    header_dict=hdr_dict,
+                )
+
+                if committed_live:
+                    self._siril_sync_sig = self._probe_siril_signature(include_seq_frame=False)
+                    self._siril_center_fp = self._probe_siril_center_fingerprint(self.orig_pixels.shape)
+                elif not self._pipeline_queue:
+                    # Final stage finished outside live single-image Siril buffer:
+                    # Persist processed FITS safely to disk & load into Siril canvas if Siril is available!
+                    stage_suffix_map = {"bxt": "blurx", "sxt": "starless", "nxt": "noisex"}
+                    if len(self._pipeline_stages_run) == 1:
+                        s_tag = stage_suffix_map.get(self._pipeline_stages_run[0], "sc_astra")
+                    else:
+                        s_tag = "sc_astra"
+                    out_fp = self._resolve_default_save_path(s_tag)
+                    saved_fp = self._save_fits_to_path(
+                        out_fp,
+                        res_np,
+                        history_note=f"SC_Astra v4 ({'+'.join(x.upper() for x in self._pipeline_stages_run)})",
+                    )
+                    self._last_saved_path = str(saved_fp)
+                    loaded_back = False
+                    if self.siril is not None and (
+                        self._image_source == "siril_seq" or not self._siril_has_single_image()
+                    ):
+                        loaded_back = self._try_load_into_siril(saved_fp)
+                    if loaded_back:
+                        self._image_source = "siril"
+                        self.filename = str(saved_fp)
+                        self._siril_sync_sig = self._probe_siril_signature(include_seq_frame=False)
+                        self._siril_center_fp = self._probe_siril_center_fingerprint(self.orig_pixels.shape)
+                        self._last_commit_mode = "disk_and_siril_load"
+                    else:
+                        self._last_commit_mode = "disk_only"
 
                 self._pipeline_step_idx += 1
                 self._launch_next_stage()
@@ -3317,7 +3979,18 @@ def launch_nebula_glass_studio(
             except Exception:
                 pass
 
+        def changeEvent(self, event: Any) -> None:  # noqa: N802
+            super().changeEvent(event)
+            if (
+                event is not None
+                and event.type() == QEvent.Type.WindowActivate
+                and self.siril is not None
+            ):
+                QTimer.singleShot(80, lambda: self._check_siril_auto_sync(deep_check=True))
+
         def closeEvent(self, event: Any) -> None:  # noqa: N802
+            if hasattr(self, "_sync_timer") and self._sync_timer is not None:
+                self._sync_timer.stop()
             self._pipeline_queue.clear()
             if self._worker is not None and self._worker.isRunning():
                 self._worker.request_cancel()
