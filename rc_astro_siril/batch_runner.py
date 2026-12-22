@@ -107,19 +107,26 @@ def channel_profile_params(
     )
 
     if ch in ("OIII", "SII"):
-        den, det, fov = 0.90, 0.26, ch
+        den, det, chr_d, fov = 0.90, 0.26, 0.00, ch
     elif ch == "Ha":
-        den, det, fov = 0.86, 0.22, "Ha"
+        den, det, chr_d, fov = 0.86, 0.22, 0.00, "Ha"
     elif ch in ("SHO", "HOO"):
-        den, det, fov = 0.84, 0.20, ch
-    elif ch in ("L", "R", "G", "B", "RGB"):
-        den, det, fov = 0.72, 0.30, "Broadband"
+        den, det, chr_d, fov = 0.84, 0.20, 0.35, ch
+    elif ch == "L":
+        den, det, chr_d, fov = 0.76, 0.32, 0.00, "L"
+    elif ch in ("R", "G"):
+        den, det, chr_d, fov = 0.84, 0.24, 0.00, ch
+    elif ch == "B":
+        den, det, chr_d, fov = 0.90, 0.20, 0.00, "B"
+    elif ch == "RGB":
+        den, det, chr_d, fov = 0.80, 0.28, 0.85, "RGB"
     else:
-        den, det, fov = 0.80, 0.24, "Auto"
+        den, det, chr_d, fov = 0.82, 0.24, 0.68, "Auto"
 
     nxt = NoiseXParams(
         denoise=den,
         detail=det,
+        chroma_denoise=chr_d,
         filter_override=fov,
         hot_pixel_rts_clean=True,
         tile_size=tile_size,

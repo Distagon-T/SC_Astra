@@ -100,30 +100,103 @@ except Exception as _exc:
 VERSION = "1.0.0"
 UNDO_LABEL = "RC NoiseXTerminator NB"  # <= 70 bytes required by sirilpy
 
-FILTER_CHOICES = ("Auto", "Ha", "OIII", "SII", "SHO", "HOO", "Broadband")
+FILTER_CHOICES = (
+    "Auto",
+    "Universal",
+    "Ha",
+    "OIII",
+    "SII",
+    "L",
+    "R",
+    "G",
+    "B",
+    "RGB",
+    "SHO",
+    "HOO",
+    "Broadband",
+)
 
 # ---------------------------------------------------------------------------
-# Narrowband Presets Tailored for ZWO ASI294MM Pro
+# Universal, Narrowband & Broadband L/R/G/B/RGB Presets
 # ---------------------------------------------------------------------------
 NOISEX_PRESETS: Dict[str, Dict[str, Any]] = {
+    "通用均衡默认降噪 (Universal Balanced Denoise)": {
+        "aliases": ("universal", "balanced", "auto"),
+        "denoise": 0.82,
+        "detail": 0.24,
+        "chroma_denoise": 0.68,
+        "filter_override": "Auto",
+        "hot_pixel_rts_clean": True,
+    },
     "ASI294MM Gain120 Ha 标准降噪": {
         "aliases": ("ha", "gain120_ha", "default"),
         "denoise": 0.88,
         "detail": 0.22,
-        "filter_override": "Auto",
+        "chroma_denoise": 0.00,
+        "filter_override": "Ha",
         "hot_pixel_rts_clean": True,
     },
     "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)": {
         "aliases": ("oiii", "sii", "faint", "shell"),
         "denoise": 0.92,
         "detail": 0.28,
+        "chroma_denoise": 0.00,
         "filter_override": "Auto",
         "hot_pixel_rts_clean": True,
     },
+    "宽带 L 明度高保真降噪 (Luminance Sharp Detail)": {
+        "aliases": ("l", "lum", "luminance"),
+        "denoise": 0.76,
+        "detail": 0.32,
+        "chroma_denoise": 0.00,
+        "filter_override": "L",
+        "hot_pixel_rts_clean": True,
+    },
+    "宽带 R / G 单通道均衡降噪 (Mono Red / Green)": {
+        "aliases": ("r", "g", "red", "green"),
+        "denoise": 0.84,
+        "detail": 0.24,
+        "chroma_denoise": 0.00,
+        "filter_override": "Auto",
+        "hot_pixel_rts_clean": True,
+    },
+    "宽带 B 蓝通道天光净底 (Mono Blue Skyglow Clean)": {
+        "aliases": ("b", "blue"),
+        "denoise": 0.90,
+        "detail": 0.20,
+        "chroma_denoise": 0.00,
+        "filter_override": "B",
+        "hot_pixel_rts_clean": True,
+    },
+    "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)": {
+        "aliases": ("rgb", "lrgb", "color", "galaxy_rgb"),
+        "denoise": 0.80,
+        "detail": 0.28,
+        "chroma_denoise": 0.85,
+        "filter_override": "RGB",
+        "hot_pixel_rts_clean": True,
+    },
+    "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)": {
+        "aliases": ("osc", "ifn", "dslr", "deep_chroma"),
+        "denoise": 0.86,
+        "detail": 0.26,
+        "chroma_denoise": 0.92,
+        "filter_override": "RGB",
+        "hot_pixel_rts_clean": True,
+    },
+    "宽带 RGB 仅除彩噪保明度颗粒 (RGB Chroma-Only)": {
+        "aliases": ("chroma_only", "chroma"),
+        "denoise": 0.00,
+        "detail": 0.35,
+        "chroma_denoise": 0.90,
+        "filter_override": "RGB",
+        "hot_pixel_rts_clean": True,
+    },
     "SHO/HOO 合成图降噪": {
-        "aliases": ("sho", "hoo", "rgb", "composite"),
+        "aliases": ("sho", "hoo", "composite"),
         "denoise": 0.85,
         "detail": 0.20,
+        "chroma_denoise": 0.35,
         "filter_override": "SHO",
         "hot_pixel_rts_clean": True,
     },
@@ -131,10 +204,26 @@ NOISEX_PRESETS: Dict[str, Dict[str, Any]] = {
         "aliases": ("gentle", "detail"),
         "denoise": 0.68,
         "detail": 0.35,
+        "chroma_denoise": 0.55,
         "filter_override": "Auto",
         "hot_pixel_rts_clean": True,
     },
 }
+
+# 10-Row Per-Channel Denoising Reference Guide:
+# (band_key, ch_label, v_denoise, v_detail, v_chroma, note_txt, preset_title)
+NOISEX_CHANNEL_REFERENCE_GUIDE: List[Tuple[str, str, str, str, str, str, str]] = [
+    ("Universal", "通用默认", "0.82", "0.24", "0.68", "任意单色/彩色 FITS 稳妥降噪默认", "通用均衡默认降噪 (Universal Balanced Denoise)"),
+    ("Ha", "Ha (656nm)", "0.88", "0.22", "0.00", "压制暗底散粒噪，保亮尘埃柱锐边", "ASI294MM Gain120 Ha 标准降噪"),
+    ("OIII", "OIII / SII", "0.92", "0.28", "0.00", "强净底 + 高 SNR 门控护极弱外壳", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
+    ("L", "L 明度宽带", "0.76", "0.32", "0.00", "LRGB 空间锐度主力，高细节保留", "宽带 L 明度高保真降噪 (Luminance Sharp Detail)"),
+    ("G", "R / G 单通道", "0.84", "0.24", "0.00", "高量子效率红绿宽带单帧均衡净底", "宽带 R / G 单通道均衡降噪 (Mono Red / Green)"),
+    ("B", "B 蓝通道", "0.90", "0.20", "0.00", "强力压制短波天光瑞利散射底噪", "宽带 B 蓝通道天光净底 (Mono Blue Skyglow Clean)"),
+    ("RGB", "RGB 星系/合成", "0.80", "0.28", "0.85", "Y/Cb/Cr 解耦：保明度尘埃+强除彩斑", "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)"),
+    ("RGB", "OSC / 暗分子云", "0.86", "0.26", "0.92", "专克彩色相机拜耳解马赛克红绿杂斑", "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)"),
+    ("RGB", "RGB 仅除彩噪", "0.00", "0.35", "0.90", "100% 保留明度颗粒，仅抹除背景彩斑", "宽带 RGB 仅除彩噪保明度颗粒 (RGB Chroma-Only)"),
+    ("SHO", "SHO / HOO", "0.85", "0.20", "0.35", "窄带三通道合成图净底 + 柔顺色斑", "SHO/HOO 合成图降噪"),
+]
 
 CUSTOM_PRESET_LABEL = "自定义参数 (Custom Parameters)"
 
@@ -164,12 +253,23 @@ def resolve_noisex_preset(name: str) -> Optional[Tuple[str, Dict[str, Any]]]:
 
 def recommend_noisex_preset_for_context(ctx: Any) -> str:
     flt = str(getattr(ctx, "filter_name", "Broadband")).upper()
+    band = str(getattr(ctx, "channel_band", flt)).upper()
     ch = int(getattr(ctx, "channels", 1))
-    if ch == 3 or flt in ("SHO", "HOO"):
+    if flt in ("SHO", "HOO") or band in ("SHO", "HOO"):
         return "SHO/HOO 合成图降噪"
-    if flt in ("OIII", "SII"):
+    if ch == 3 or band == "RGB":
+        return "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)"
+    if band == "L":
+        return "宽带 L 明度高保真降噪 (Luminance Sharp Detail)"
+    if band in ("R", "G"):
+        return "宽带 R / G 单通道均衡降噪 (Mono Red / Green)"
+    if band == "B":
+        return "宽带 B 蓝通道天光净底 (Mono Blue Skyglow Clean)"
+    if flt in ("OIII", "SII") or band in ("OIII", "SII"):
         return "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"
-    return "ASI294MM Gain120 Ha 标准降噪"
+    if flt == "HA" or band == "HA":
+        return "ASI294MM Gain120 Ha 标准降噪"
+    return "通用均衡默认降噪 (Universal Balanced Denoise)"
 
 
 # ---------------------------------------------------------------------------
@@ -579,9 +679,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="auto",
         help="UI language: auto (OS/saved preference), en (English), or zh (Chinese)",
     )
-    p.add_argument("--preset", type=str, default=None, help="Preset alias (ha, oiii, sii, sho, gentle)")
+    p.add_argument("--preset", type=str, default=None, help="Preset alias (universal, ha, oiii, l, r, g, b, rgb, osc, chroma_only, sho, gentle)")
     p.add_argument("--denoise", type=float, default=None, help="Denoise strength (0.00 .. 1.00)")
     p.add_argument("--detail", type=float, default=None, help="Detail preservation (0.00 .. 1.00)")
+    p.add_argument(
+        "--chroma-denoise",
+        "--chroma_denoise",
+        "--chroma",
+        dest="chroma_denoise",
+        type=float,
+        default=None,
+        help="3-ch RGB luminance-invariant chrominance mottle suppression (0.00 .. 1.00)",
+    )
     p.add_argument(
         "--filter-override",
         "--filter_override",
@@ -589,7 +698,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="filter_override",
         type=str,
         default=None,
-        help="Auto, Ha, OIII, SII, SHO, HOO, Broadband",
+        help="Auto, Universal, Ha, OIII, SII, L, R, G, B, RGB, SHO, HOO, Broadband",
     )
     p.add_argument(
         "--hot-pixel-rts-clean",
@@ -628,6 +737,8 @@ def params_from_cli_args(args: argparse.Namespace) -> "NoiseXParams":
         params.denoise = float(np.clip(args.denoise, 0.0, 1.0))
     if args.detail is not None:
         params.detail = float(np.clip(args.detail, 0.0, 1.0))
+    if getattr(args, "chroma_denoise", None) is not None:
+        params.chroma_denoise = float(np.clip(args.chroma_denoise, 0.0, 1.0))
     if args.filter_override is not None:
         params.filter_override = normalize_filter_override(args.filter_override)
     if args.hot_pixel_rts_clean is not None:
@@ -648,6 +759,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "preset",
         "denoise",
         "detail",
+        "chroma_denoise",
         "filter_override",
         "hot_pixel_rts_clean",
         "tile_size",
@@ -913,7 +1025,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             for title in NOISEX_PRESETS:
                 self.preset_combo.addItem(title)
             self.preset_combo.addItem(CUSTOM_PRESET_LABEL)
-            self.preset_combo.setCurrentText("ASI294MM Gain120 Ha 标准降噪")
+            self.preset_combo.setCurrentText("通用均衡默认降噪 (Universal Balanced Denoise)")
 
             self.auto_preset_btn = QPushButton("✨ 按滤镜推荐 (Auto Match)")
             self.auto_preset_btn.setToolTip("根据当前图像通道与窄带滤镜自动推荐最佳降噪与暗部保护参数")
@@ -926,24 +1038,34 @@ def get_qt_Exports() -> Dict[str, Any]:
             dn_box = QGroupBox("◈ 传感器噪声抑制与极弱暗部纹理保护 (Denoise & Faint Nebula Detail)")
             d_lay = QVBoxLayout(dn_box)
             self.row_denoise = FloatSliderRow(
-                "降噪强度 / Denoise Strength:",
+                "明度/单通道降噪 / Luma Denoise:",
                 0.00,
                 1.00,
-                0.90,
+                0.82,
                 step=0.01,
-                tooltip="控制背景散粒噪声与对齐空间相关颗粒的抹除比例 (推荐 0.85 ~ 0.92，保留自然天文底噪颗粒避免塑料感)",
+                tooltip="控制背景散粒噪声与对齐空间相关颗粒的抹除比例 (0.00=不改明度仅除彩噪，0.80~0.92=深度净底)",
             )
             d_lay.addWidget(self.row_denoise)
 
             self.row_detail = FloatSliderRow(
-                "暗部微结构增强保护 / Detail:",
+                "暗部微结构保护 / Detail Guard:",
                 0.00,
                 1.00,
-                0.15,
+                0.24,
                 step=0.01,
-                tooltip="基于局部信噪比门控 (SNR Gate) 保护极弱 OIII 外壳、SII 激波细丝与微弱尘埃边缘不被涂抹",
+                tooltip="基于局部信噪比门控 (SNR Gate) 保护星系尘埃带、极弱 OIII 外壳与 SII 激波细丝不被涂抹",
             )
             d_lay.addWidget(self.row_detail)
+
+            self.row_chroma_denoise = FloatSliderRow(
+                "RGB 彩噪专项抑制 / Chroma Denoise:",
+                0.00,
+                1.00,
+                0.68,
+                step=0.01,
+                tooltip="针对 3 通道 RGB / OSC 图像在联动 MTF 的 Rec.709 Y/Cb/Cr 空间强力消除红绿蓝背景彩斑，100% 保持明度锐度与恒星 B-V 色彩 (单通道图自动跳过)",
+            )
+            d_lay.addWidget(self.row_chroma_denoise)
             root.addWidget(dn_box)
 
             # 3. IMX492 Sensor Physics Conditioning
@@ -999,6 +1121,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             for sig in (
                 self.row_denoise.value_changed,
                 self.row_detail.value_changed,
+                self.row_chroma_denoise.value_changed,
                 self.filter_combo.currentTextChanged,
                 self.chk_rts_clean.toggled,
                 self.chk_use_gpu.toggled,
@@ -1020,6 +1143,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             try:
                 self.row_denoise.set_value(float(cfg["denoise"]))
                 self.row_detail.set_value(float(cfg["detail"]))
+                self.row_chroma_denoise.set_value(float(cfg.get("chroma_denoise", 0.65)))
                 self.filter_combo.setCurrentText(str(cfg["filter_override"]))
                 self.chk_rts_clean.setChecked(bool(cfg["hot_pixel_rts_clean"]))
             finally:
@@ -1049,6 +1173,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             return NoiseXParams(
                 denoise=self.row_denoise.value(),
                 detail=self.row_detail.value(),
+                chroma_denoise=self.row_chroma_denoise.value(),
                 filter_override=self.filter_combo.currentText(),
                 hot_pixel_rts_clean=self.chk_rts_clean.isChecked(),
                 tile_size=int(self.tile_combo.currentText()),
@@ -1058,8 +1183,10 @@ def get_qt_Exports() -> Dict[str, Any]:
 
         def summary_text(self) -> str:
             p = self.get_params()
-            rts = "RTS-Clean ON" if p.hot_pixel_rts_clean else "RTS-Clean OFF"
-            return f"Denoise {p.denoise:.2f} | Detail {p.detail:.2f} | Filter={p.filter_override} | {rts}"
+            return (
+                f"Denoise {p.denoise:.2f} | Detail {p.detail:.2f} | "
+                f"Chroma {p.chroma_denoise:.2f} | Filter={p.filter_override}"
+            )
 
     class NoiseXWorker(QThread):
         progress = pyqtSignal(str, float)

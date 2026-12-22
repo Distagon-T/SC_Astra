@@ -554,6 +554,105 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             else:
                 prefs_fp.write_bytes(prev_prefs)
 
+    def test_noisex_rgb_chroma_decoupling_and_broadband_lrgb_presets(self) -> None:
+        """Verify linked-MTF RGB Y/Cb/Cr chroma mottle suppression, star color preservation, and L/R/G/B/RGB presets."""
+        from scipy.ndimage import gaussian_filter
+        import RC_NoiseXTerminator as mod_nxt
+        import rc_astro_siril.i18n as i18n
+        from rc_astro_siril.mtf_tiling import mtf_stretch_linked_rgb, mtf_unstretch
+        from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+        from rc_astro_siril.sensor_physics import analyze_fits_context
+
+        rng = np.random.default_rng(2026)
+
+        # 1. Verify color-linked RGB MTF round-trip (< 1e-6) and neutral-gray hue invariance
+        rgb_clean = np.full((3, 160, 160), 0.014, dtype=np.float32)
+        k_star = render_elliptical_moffat_kernel(15, 2.7, 2.6, 0.0)
+        k_star = (k_star / float(k_star.max())).astype(np.float32)
+        # Inject vivid blue OB star at (48, 48) and orange K-giant star at (112, 112)
+        rgb_clean[0, 41:56, 41:56] += 0.22 * k_star
+        rgb_clean[1, 41:56, 41:56] += 0.44 * k_star
+        rgb_clean[2, 41:56, 41:56] += 0.86 * k_star
+
+        rgb_clean[0, 105:120, 105:120] += 0.85 * k_star
+        rgb_clean[1, 105:120, 105:120] += 0.50 * k_star
+        rgb_clean[2, 105:120, 105:120] += 0.16 * k_star
+
+        st_rgb, linked_state = mtf_stretch_linked_rgb(rgb_clean, target_median=0.20)
+        self.assertTrue(linked_state["stretched"])
+        # Neutral background pixel (10, 10) must stay strictly achromatic after linked stretch
+        self.assertAlmostEqual(float(st_rgb[0, 10, 10]), float(st_rgb[1, 10, 10]), places=6)
+        self.assertAlmostEqual(float(st_rgb[1, 10, 10]), float(st_rgb[2, 10, 10]), places=6)
+        rt_rgb = mtf_unstretch(st_rgb, linked_state)
+        self.assertLess(float(np.max(np.abs(rt_rgb - rgb_clean))), 1e-6)
+
+        # 2. Add realistic OSC/Drizzle green-magenta-blue color blotches + shot noise
+        mottle_r = gaussian_filter(rng.normal(0.0, 0.0028, (160, 160)).astype(np.float32), sigma=2.2)
+        mottle_g = gaussian_filter(rng.normal(0.0, 0.0024, (160, 160)).astype(np.float32), sigma=2.2)
+        mottle_b = gaussian_filter(rng.normal(0.0, 0.0032, (160, 160)).astype(np.float32), sigma=2.2)
+        rgb_noisy = np.clip(
+            rgb_clean
+            + np.stack([mottle_r, mottle_g, mottle_b], axis=0)
+            + rng.normal(0.0, 0.0012, (3, 160, 160)).astype(np.float32),
+            0.0,
+            1.0,
+        )
+
+        # Test Chroma-Only mode (denoise=0.0, chroma_denoise=0.90)
+        out_chr, info_chr = processors.run_noisex(
+            rgb_noisy,
+            processors.NoiseXParams(
+                denoise=0.0,
+                detail=0.35,
+                chroma_denoise=0.90,
+                filter_override="RGB",
+                hot_pixel_rts_clean=False,
+            ),
+        )
+        self.assertTrue(info_chr["rgb_chroma_denoised"])
+        self.assertEqual([cf[0] for cf in info_chr["channel_filters"]], ["R", "G", "B"])
+        self.assertLess(info_chr["chroma_sigma_after"], 0.50 * info_chr["chroma_sigma_before"])
+
+        # Verify neutral SPCC sky background balance has zero color drift (< 2e-4)
+        bg_in_mean = np.mean(rgb_noisy[:, :24, :24], axis=(1, 2))
+        bg_out_mean = np.mean(out_chr[:, :24, :24], axis=(1, 2))
+        self.assertLess(float(np.max(np.abs(bg_out_mean - bg_in_mean))), 2.5e-4)
+
+        # Verify blue OB star and orange K-giant star retain vivid B-V color saturation (>90%)
+        blue_diff_in = float(rgb_noisy[2, 48, 48] - rgb_noisy[0, 48, 48])
+        blue_diff_out = float(out_chr[2, 48, 48] - out_chr[0, 48, 48])
+        orange_diff_in = float(rgb_noisy[0, 112, 112] - rgb_noisy[2, 112, 112])
+        orange_diff_out = float(out_chr[0, 112, 112] - out_chr[2, 112, 112])
+        self.assertGreater(blue_diff_out, 0.90 * blue_diff_in)
+        self.assertGreater(orange_diff_out, 0.90 * orange_diff_in)
+
+        # Test Full RGB Luma + Chroma mode (denoise=0.80, detail=0.28, chroma_denoise=0.85)
+        out_full, info_full = processors.run_noisex(
+            rgb_noisy,
+            processors.NoiseXParams(
+                denoise=0.80,
+                detail=0.28,
+                chroma_denoise=0.85,
+                filter_override="RGB",
+            ),
+        )
+        self.assertEqual(out_full.shape, (3, 160, 160))
+        self.assertLess(info_full["sigma_stretched_after"], info_full["sigma_stretched_before"])
+        self.assertLess(info_full["chroma_sigma_after"], info_full["chroma_sigma_before"])
+
+        # 3. Verify all 10 rows of NOISEX_CHANNEL_REFERENCE_GUIDE & context recommendations
+        self.assertEqual(len(mod_nxt.NOISEX_CHANNEL_REFERENCE_GUIDE), 10)
+        self.assertEqual(len(i18n.NOISEX_CHANNEL_REFERENCE_GUIDE_EN), 10)
+        for _bk, _lbl, _vd, _vdt, _vc, _nt, p_title in mod_nxt.NOISEX_CHANNEL_REFERENCE_GUIDE:
+            self.assertIn(p_title, mod_nxt.NOISEX_PRESETS)
+
+        ctx_rgb = analyze_fits_context(rgb_noisy, header_dict={"FILTER": "RGB"})
+        self.assertIn("RGB", mod_nxt.recommend_noisex_preset_for_context(ctx_rgb))
+        ctx_b = analyze_fits_context(rgb_noisy[2], header_dict={"FILTER": "Blue"})
+        self.assertIn("Blue", mod_nxt.recommend_noisex_preset_for_context(ctx_b))
+        ctx_l = analyze_fits_context(rgb_noisy[1], header_dict={"FILTER": "Luminance"})
+        self.assertIn("Luminance", mod_nxt.recommend_noisex_preset_for_context(ctx_l))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

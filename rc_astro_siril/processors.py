@@ -33,11 +33,12 @@ from scipy.ndimage import (
     gaussian_filter,
     grey_opening,
     maximum_filter,
+    median_filter,
     percentile_filter,
     zoom,
 )
 
-from .mtf_tiling import mtf_stretch, mtf_unstretch, tiled_inference
+from .mtf_tiling import mtf_stretch, mtf_stretch_linked_rgb, mtf_unstretch, tiled_inference
 from .psf_estimator import (
     PSFField,
     estimate_psf_field,
@@ -247,12 +248,13 @@ class BlurXParams:
 
 @dataclass
 class NoiseXParams:
-    """User & CLI configuration parameters for Narrowband NoiseXTerminator."""
+    """User & CLI configuration parameters for Narrowband & Broadband RGB NoiseXTerminator."""
 
-    denoise: float = 0.90               # 0.00 .. 1.00
-    detail: float = 0.15                # 0.00 .. 1.00
-    filter_override: str = "Auto"       # "Auto", "Ha", "OIII", "SII", "SHO", "HOO", "Broadband"
-    hot_pixel_rts_clean: bool = True    # ASI294MM Pro RTS warm-pixel pre-filter
+    denoise: float = 0.90               # 0.00 .. 1.00 (Luminance / per-channel shot-noise suppression)
+    detail: float = 0.15                # 0.00 .. 1.00 (SNR-gated fine structure & natural grain retention)
+    chroma_denoise: float = 0.65        # 0.00 .. 1.00 (3-ch RGB opponent Cb/Cr color-mottle suppression)
+    filter_override: str = "Auto"       # "Auto", "Universal", "Ha", "OIII", "SII", "L", "R", "G", "B", "RGB", "SHO", "HOO", "Broadband"
+    hot_pixel_rts_clean: bool = True    # ASI294MM Pro RTS & RGB single-channel warm-pixel pre-filter
     tile_size: int = 512
     overlap: int = 96
     use_gpu: bool = True
@@ -679,16 +681,108 @@ def _compute_local_p10_floor(plane_st: np.ndarray) -> np.ndarray:
 def _channel_filter_codes(
     base_filter: str,
     channels: int,
+    channel_band: str = "Universal",
 ) -> list[Tuple[str, float]]:
-    """Resolve per-channel canonical filter name & `FILTER_CODES` float encoding."""
-    norm = normalize_filter_name(base_filter, channels=channels)
+    """Resolve per-channel canonical filter name & `FILTER_CODES` float encoding.
+
+    For 3-channel RGB stacks, assigns wavelength-specific R (640nm), G (532nm), and
+    B (450nm skyglow) sensor QE conditioning codes to planes 0, 1, and 2 respectively.
+    """
+    tok = str(base_filter or "").strip().upper()
+    band = str(channel_band or "Universal").strip().upper()
+
     if channels == 3:
+        norm = normalize_filter_name(base_filter, channels=3)
         if norm == "SHO":
             return [("SII", FILTER_CODES["SII"]), ("Ha", FILTER_CODES["Ha"]), ("OIII", FILTER_CODES["OIII"])]
         if norm == "HOO":
             return [("Ha", FILTER_CODES["Ha"]), ("OIII", FILTER_CODES["OIII"]), ("OIII", FILTER_CODES["OIII"])]
+        return [
+            ("R", FILTER_CODES["R"]),
+            ("G", FILTER_CODES["G"]),
+            ("B", FILTER_CODES["B"]),
+        ]
+
+    if tok in ("L", "LUM", "LUMINANCE"):
+        return [("L", FILTER_CODES["L"]) for _ in range(channels)]
+    if tok in ("R", "RED"):
+        return [("R", FILTER_CODES["R"]) for _ in range(channels)]
+    if tok in ("G", "GREEN"):
+        return [("G", FILTER_CODES["G"]) for _ in range(channels)]
+    if tok in ("B", "BLUE"):
+        return [("B", FILTER_CODES["B"]) for _ in range(channels)]
+    if tok in ("AUTO", "UNIVERSAL", "BROADBAND", "") and band in ("L", "R", "G", "B"):
+        return [(band, FILTER_CODES[band]) for _ in range(channels)]
+
+    norm = normalize_filter_name(base_filter, channels=channels)
     code = FILTER_CODES.get(norm, 0.0)
     return [(norm, float(code)) for _ in range(channels)]
+
+
+def _suppress_rgb_chroma_mottle(
+    rgb_chw: np.ndarray,
+    chroma_denoise: float,
+) -> Tuple[np.ndarray, float, float]:
+    """Luminance-invariant Rec.709 Y/Cb/Cr opponent chrominance denoiser for 3-channel RGB FITS.
+
+    Eliminates green/magenta/blue background color blotches (OSC Bayer & Drizzle mottle) and
+    single-channel color speckles while strictly preserving 100% of Rec.709 Luminance `Y`
+    spatial sharpness, SPCC neutral background balance, and B-V stellar colors.
+    """
+    c_str = float(np.clip(chroma_denoise, 0.0, 1.0))
+    if rgb_chw.ndim != 3 or rgb_chw.shape[0] != 3 or c_str <= 1e-4:
+        return rgb_chw, 0.0, 0.0
+
+    rgb_p, linked_state = mtf_stretch_linked_rgb(rgb_chw, target_median=0.20)
+    lum_y = (0.2126 * rgb_p[0] + 0.7152 * rgb_p[1] + 0.0722 * rgb_p[2]).astype(np.float32)
+    cb = (rgb_p[2] - lum_y).astype(np.float32)
+    cr = (rgb_p[0] - lum_y).astype(np.float32)
+
+    hp_cb = cb - gaussian_filter(cb, sigma=2.0, mode="reflect")
+    hp_cr = cr - gaussian_filter(cr, sigma=2.0, mode="reflect")
+    chroma_sig_before = float(
+        0.5 * (1.4826 * np.median(np.abs(hp_cb)) + 1.4826 * np.median(np.abs(hp_cr)))
+    )
+
+    sigma_y, snr_gate_y = estimate_local_noise_map(lum_y, grid_size=32)
+    # Pinpoint star & sharp HII edge gate: keeps Planckian B-V star colors 100% saturated
+    hp_y = lum_y - gaussian_filter(lum_y, sigma=2.2, mode="reflect")
+    star_core = np.clip((hp_y - 2.2 * sigma_y) / np.maximum(3.5 * sigma_y, 1e-4), 0.0, 1.0)
+    star_protect = np.clip(maximum_filter(star_core, size=3), 0.0, 1.0).astype(np.float32)
+
+    # 1. Despeckle isolated >2.5-sigma single-channel RGB color outliers outside star cores
+    cb_med = median_filter(cb, size=3, mode="reflect")
+    cr_med = median_filter(cr, size=3, mode="reflect")
+    sig_floor = np.maximum(sigma_y, 1e-4)
+    cb_clean = np.where((np.abs(cb - cb_med) > 2.5 * sig_floor) & (star_protect < 0.25), cb_med, cb)
+    cr_clean = np.where((np.abs(cr - cr_med) > 2.5 * sig_floor) & (star_protect < 0.25), cr_med, cr)
+
+    # 2. Multi-scale opponent chrominance mottle filter (1.8px fine speckles + 4.8px mottle blotches)
+    cb_smooth = 0.42 * gaussian_filter(cb_clean, sigma=1.8, mode="reflect") + 0.58 * gaussian_filter(
+        cb_clean, sigma=4.8, mode="reflect"
+    )
+    cr_smooth = 0.42 * gaussian_filter(cr_clean, sigma=1.8, mode="reflect") + 0.58 * gaussian_filter(
+        cr_clean, sigma=4.8, mode="reflect"
+    )
+
+    w_chroma = c_str * (1.0 - 0.62 * snr_gate_y) * (1.0 - star_protect)
+    cb_out = cb + w_chroma * (cb_smooth - cb)
+    cr_out = cr + w_chroma * (cr_smooth - cr)
+
+    # 3. Exact luminance-invariant inverse (0.2126*r_p + 0.7152*g_p + 0.0722*b_p == lum_y)
+    r_p = lum_y + cr_out
+    b_p = lum_y + cb_out
+    g_p = (lum_y - 0.2126 * r_p - 0.0722 * b_p) / 0.7152
+    rgb_p_out = np.clip(np.stack([r_p, g_p, b_p], axis=0), 0.0, 1.0).astype(np.float32)
+
+    hp_cb_a = (rgb_p_out[2] - lum_y) - gaussian_filter(rgb_p_out[2] - lum_y, sigma=2.0, mode="reflect")
+    hp_cr_a = (rgb_p_out[0] - lum_y) - gaussian_filter(rgb_p_out[0] - lum_y, sigma=2.0, mode="reflect")
+    chroma_sig_after = float(
+        0.5 * (1.4826 * np.median(np.abs(hp_cb_a)) + 1.4826 * np.median(np.abs(hp_cr_a)))
+    )
+
+    rgb_lin_out = np.clip(mtf_unstretch(rgb_p_out, linked_state), 0.0, 1.0).astype(np.float32)
+    return rgb_lin_out, chroma_sig_before, chroma_sig_after
 
 
 # =============================================================================
@@ -905,10 +999,12 @@ def run_noisex(
 
     denoise_str = float(np.clip(params.denoise, 0.0, 1.0))
     detail_str = float(np.clip(params.detail, 0.0, 1.0))
+    chroma_str = float(np.clip(params.chroma_denoise, 0.0, 1.0))
 
     raw_override = str(params.filter_override or "Auto").strip()
-    base_filt = fits_ctx.filter_name if raw_override.lower() == "auto" else raw_override
-    ch_filters = _channel_filter_codes(base_filt, channels=c_count)
+    ctx_band = str(getattr(fits_ctx, "channel_band", fits_ctx.filter_name) or fits_ctx.filter_name)
+    base_filt = fits_ctx.filter_name if raw_override.lower() in ("auto", "universal") else raw_override
+    ch_filters = _channel_filter_codes(base_filt, channels=c_count, channel_band=ctx_band)
 
     out_chw = np.empty_like(chw_f32, dtype=np.float32)
     sigmas_before = []
@@ -926,53 +1022,65 @@ def run_noisex(
         sigma_map, snr_gate = estimate_local_noise_map(plane_st, grid_size=32)
         sigmas_before.append(float(np.median(sigma_map)))
 
-        _, f_code = ch_filters[c]
-        filter_map = np.full((h, w), f_code, dtype=np.float32)
-        inp_4chw = np.stack([plane_st, sigma_map, snr_gate, filter_map], axis=0)
-
-        def _ch_prog(msg: str, frac: float) -> None:
-            if progress_cb is not None:
-                overall = (c + frac) / float(c_count)
-                progress_cb(msg, overall)
-
-        stage_lbl = f"NoiseX Ch{c + 1}/{c_count}" if c_count > 1 else "NoiseX Denoising"
-        denoised_st = tiled_inference(
-            planes_chw=inp_4chw,
-            infer_fn=infer_fn,
-            tile_size=params.tile_size,
-            overlap=params.overlap,
-            batch_size=4 if runner_meta["device"]["device"] in ("cuda", "mps", "coreml", "dml") else 2,
-            progress_cb=_ch_prog,
-            cancel_cb=cancel_cb,
-            stage_label=stage_lbl,
-        )[0]
-
-        removed_st = plane_st - denoised_st
-        base_st = plane_st - denoise_str * removed_st
-
-        # Frequency-separated Detail reinjection: preserves crisp Ha dust rims & shock
-        # filaments on high-SNR structures + subtle outlier-clamped astronomical micro-grain
-        # while keeping empty sky background fully denoised according to params.denoise
-        if detail_str > 1e-4 and denoise_str > 1e-4:
-            fine_band = denoised_st - gaussian_filter(denoised_st, sigma=1.25, mode="reflect")
-            mid_band = gaussian_filter(denoised_st, sigma=1.25, mode="reflect") - gaussian_filter(
-                denoised_st, sigma=2.8, mode="reflect"
-            )
-            struct_detail = snr_gate * (0.65 * fine_band + 0.35 * mid_band)
-            safe_grain = np.clip(removed_st, -1.4 * sigma_map, 1.4 * sigma_map)
-            grain_reinject = (0.12 + 0.88 * snr_gate) * safe_grain
-            final_st = np.clip(
-                base_st + detail_str * (0.55 * struct_detail + 0.45 * denoise_str * grain_reinject),
-                0.0,
-                1.0,
-            ).astype(np.float32)
+        if denoise_str <= 1e-4:
+            # Pure Chroma-Only mode when denoise == 0 on 3-ch RGB: skip neural luma smoothing!
+            final_st = plane_st.copy()
         else:
-            final_st = np.clip(base_st, 0.0, 1.0).astype(np.float32)
+            _, f_code = ch_filters[c]
+            filter_map = np.full((h, w), f_code, dtype=np.float32)
+            inp_4chw = np.stack([plane_st, sigma_map, snr_gate, filter_map], axis=0)
+
+            def _ch_prog(msg: str, frac: float) -> None:
+                if progress_cb is not None:
+                    overall = (c + frac) / float(c_count)
+                    progress_cb(msg, overall)
+
+            ch_tag = ch_filters[c][0]
+            stage_lbl = f"NoiseX {ch_tag} ({c + 1}/{c_count})" if c_count > 1 else "NoiseX Denoising"
+            denoised_st = tiled_inference(
+                planes_chw=inp_4chw,
+                infer_fn=infer_fn,
+                tile_size=params.tile_size,
+                overlap=params.overlap,
+                batch_size=4 if runner_meta["device"]["device"] in ("cuda", "mps", "coreml", "dml") else 2,
+                progress_cb=_ch_prog,
+                cancel_cb=cancel_cb,
+                stage_label=stage_lbl,
+            )[0]
+
+            removed_st = plane_st - denoised_st
+            base_st = plane_st - denoise_str * removed_st
+
+            # Frequency-separated Detail reinjection: preserves crisp Ha/L/RGB dust rims & shock
+            # filaments on high-SNR structures + subtle outlier-clamped astronomical micro-grain
+            # while keeping empty sky background fully denoised according to params.denoise
+            if detail_str > 1e-4:
+                fine_band = denoised_st - gaussian_filter(denoised_st, sigma=1.25, mode="reflect")
+                mid_band = gaussian_filter(denoised_st, sigma=1.25, mode="reflect") - gaussian_filter(
+                    denoised_st, sigma=2.8, mode="reflect"
+                )
+                struct_detail = snr_gate * (0.65 * fine_band + 0.35 * mid_band)
+                safe_grain = np.clip(removed_st, -1.4 * sigma_map, 1.4 * sigma_map)
+                grain_reinject = (0.12 + 0.88 * snr_gate) * safe_grain
+                final_st = np.clip(
+                    base_st + detail_str * (0.55 * struct_detail + 0.45 * denoise_str * grain_reinject),
+                    0.0,
+                    1.0,
+                ).astype(np.float32)
+            else:
+                final_st = np.clip(base_st, 0.0, 1.0).astype(np.float32)
 
         sigma_post, _ = estimate_local_noise_map(final_st, grid_size=32)
         sigmas_after.append(float(np.median(sigma_post)))
 
         out_chw[c] = np.clip(mtf_unstretch(final_st, mtf_state), 0.0, 1.0)
+
+    chroma_sig_bef = 0.0
+    chroma_sig_aft = 0.0
+    rgb_chroma_applied = False
+    if c_count == 3 and chroma_str > 1e-4:
+        out_chw, chroma_sig_bef, chroma_sig_aft = _suppress_rgb_chroma_mottle(out_chw, chroma_str)
+        rgb_chroma_applied = True
 
     restored = _restore_image_format(out_chw, is_2d=is_2d, orig_dtype=orig_dtype, was_hwc=was_hwc)
     elapsed = float(time.perf_counter() - t0)
@@ -983,9 +1091,13 @@ def run_noisex(
         "weights_loaded": runner_meta["weights_loaded"],
         "weights_path": runner_meta["weights_path"],
         "device": runner_meta["device"],
-        "filter_used": normalize_filter_name(base_filt, channels=c_count),
+        "filter_used": raw_override if raw_override.lower() not in ("auto", "") else ctx_band,
         "channel_filters": ch_filters,
         "rts_cleaned": bool(params.hot_pixel_rts_clean),
+        "rgb_chroma_denoised": rgb_chroma_applied,
+        "chroma_denoise": chroma_str if c_count == 3 else 0.0,
+        "chroma_sigma_before": chroma_sig_bef,
+        "chroma_sigma_after": chroma_sig_aft,
         "sigma_stretched_before": float(np.mean(sigmas_before)),
         "sigma_stretched_after": float(np.mean(sigmas_after)),
         "fits_context": fits_ctx,

@@ -166,6 +166,103 @@ def mtf_stretch(
     return (out_chw[0] if is_2d else out_chw), state
 
 
+def mtf_stretch_linked_rgb(
+    rgb_chw: np.ndarray,
+    target_median: float = 0.20,
+) -> Tuple[np.ndarray, dict]:
+    """Color-linked MTF stretch for `(3, H, W)` RGB arrays preserving neutral balance & star hues.
+
+    Computes a single shared pedestal, scale, and midtones balance `m` across all 3 RGB
+    channels so neutral gray (`R == G == B`) maps strictly to neutral gray (`Cb == Cr == 0`)
+    and `mtf_unstretch` inverts back to linear space within `< 1e-6` float32 error.
+    """
+    chw = np.asarray(rgb_chw, dtype=np.float32)
+    if chw.ndim != 3 or chw.shape[0] != 3:
+        raise ValueError(f"mtf_stretch_linked_rgb expects (3, H, W), got {chw.shape}")
+
+    _, h, w = chw.shape
+    t_med = float(np.clip(target_median, 0.05, 0.45))
+    stride = max(int(np.sqrt((h * w) / 131072.0)), 1)
+    lum_sub = (
+        0.2126 * chw[0, ::stride, ::stride]
+        + 0.7152 * chw[1, ::stride, ::stride]
+        + 0.0722 * chw[2, ::stride, ::stride]
+    )
+    raw_med = float(np.median(lum_sub))
+    if raw_med >= 0.12:
+        return chw.copy(), {
+            "stretched": False,
+            "is_2d": False,
+            "target_median": t_med,
+            "channels": [
+                {
+                    "stretched": False,
+                    "orig_min": 0.0,
+                    "orig_scale": 1.0,
+                    "m": 0.5,
+                    "raw_median": raw_med,
+                }
+            ],
+        }
+
+    chw64 = np.clip(chw.astype(np.float64), 0.0, 1.0)
+    min_val = float(np.min(chw64))
+    max_val = float(np.max(chw64))
+    span = max_val - min_val
+    if span < 1e-7:
+        return chw.copy(), {
+            "stretched": False,
+            "is_2d": False,
+            "target_median": t_med,
+            "channels": [
+                {
+                    "stretched": False,
+                    "orig_min": min_val,
+                    "orig_scale": 1.0,
+                    "m": 0.5,
+                    "raw_median": raw_med,
+                }
+            ],
+        }
+
+    m0_floor = float(_invert_mtf_f64(np.asarray(t_med, dtype=np.float64), _MTF_MIN_M_FLOAT32_SAFE))
+    orig_max = min(max(max_val, min_val + 1e-5, raw_med / max(t_med, 0.05)), 1.0)
+    if raw_med >= m0_floor * orig_max:
+        orig_min = 0.0
+    else:
+        orig_min = min(float((raw_med - m0_floor * orig_max) / (1.0 - m0_floor)), min_val)
+
+    orig_scale = float(orig_max - orig_min)
+    x_norm = np.clip((chw64 - orig_min) / orig_scale, 0.0, 1.0)
+    lum_norm = 0.2126 * x_norm[0, ::stride, ::stride] + 0.7152 * x_norm[1, ::stride, ::stride] + 0.0722 * x_norm[2, ::stride, ::stride]
+    m0 = float(np.median(lum_norm))
+    p99 = float(np.percentile(x_norm[:, ::stride, ::stride], 99.0))
+
+    m = 0.5 if m0 >= t_med else _solve_mtf_m(max(m0, m0_floor), t_med)
+    if 1e-6 < p99 < 0.915 and m < 0.5:
+        m_sat = _solve_mtf_m(p99, 0.92)
+        if m_sat > m:
+            m = min(m_sat, 0.5)
+    m = float(np.clip(m, _MTF_MIN_M_FLOAT32_SAFE, 0.5))
+
+    out_chw = np.clip(_apply_mtf_f64(x_norm, m), 0.0, 1.0).astype(np.float32)
+    state = {
+        "stretched": True,
+        "is_2d": False,
+        "target_median": t_med,
+        "channels": [
+            {
+                "stretched": True,
+                "orig_min": orig_min,
+                "orig_scale": orig_scale,
+                "m": m,
+                "raw_median": raw_med,
+            }
+        ],
+    }
+    return out_chw, state
+
+
 def mtf_unstretch(
     image: np.ndarray,
     mtf_state: dict,

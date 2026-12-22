@@ -39,6 +39,7 @@ from .batch_runner import (
 )
 from .i18n import (
     CHANNEL_REFERENCE_GUIDE_EN,
+    NOISEX_CHANNEL_REFERENCE_GUIDE_EN,
     canonical_preset_key,
     localized_preset_label,
     resolve_initial_language,
@@ -1665,17 +1666,108 @@ def launch_nebula_glass_studio(
             )
             self.stack.addWidget(page)
 
+        def _build_noisex_reference_card(self) -> QFrame:
+            """Build interactive per-channel denoising reference table inside NoiseX UI."""
+            ref_card = QFrame()
+            ref_card.setObjectName("GlassCard")
+            ref_card.setMaximumWidth(522)
+            rlay = QVBoxLayout(ref_card)
+            rlay.setContentsMargins(10, 8, 10, 8)
+            rlay.setSpacing(5)
+
+            hdr_row = QHBoxLayout()
+            self.lbl_nxt_ref_title = QLabel("✦ 全通道降噪参考设定值 (窄带 + 宽带 L/R/G/B + RGB 彩噪解耦)")
+            self.lbl_nxt_ref_title.setObjectName("SectionTitle")
+            self.btn_nxt_ref_toggle = QPushButton("收起 ▴")
+            self.btn_nxt_ref_toggle.setFixedWidth(68)
+            self.btn_nxt_ref_toggle.setStyleSheet("padding: 2px 6px; font-size: 11px;")
+            hdr_row.addWidget(self.lbl_nxt_ref_title, 1)
+            hdr_row.addWidget(self.btn_nxt_ref_toggle)
+            rlay.addLayout(hdr_row)
+
+            self._nxt_ref_table_body = QWidget()
+            grid = QGridLayout(self._nxt_ref_table_body)
+            grid.setContentsMargins(0, 2, 0, 0)
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(3)
+
+            col_headers = ["通道 / 类型", "Denoise", "Detail", "Chroma", "策略要点", "套用"]
+            self._nxt_ref_col_labels: List[QLabel] = []
+            for ci, ch_txt in enumerate(col_headers):
+                hl = QLabel(ch_txt)
+                hl.setObjectName("MetricKey")
+                hl.setStyleSheet("font-weight: 700;")
+                self._nxt_ref_col_labels.append(hl)
+                grid.addWidget(hl, 0, ci)
+
+            self._nxt_ref_row_widgets: List[Tuple[QLabel, QLabel, QPushButton]] = []
+            guide_rows = getattr(mod_nxt, "NOISEX_CHANNEL_REFERENCE_GUIDE", [])
+            for ri, (band_key, ch_label, v_den, v_det, v_chr, note_txt, preset_title) in enumerate(guide_rows, start=1):
+                fg, bg = filter_accent_colors(band_key, theme="obsidian")
+                pill = QLabel(f"● {ch_label}")
+                pill.setStyleSheet(
+                    f"background:{bg}; color:{fg}; border:1px solid {fg}; border-radius:4px; "
+                    f"padding:1px 5px; font-size:10px; font-weight:700;"
+                )
+                d_lbl = QLabel(v_den)
+                d_lbl.setObjectName("MetricVal")
+                d_lbl.setStyleSheet("font-size:11px;")
+                dt_lbl = QLabel(v_det)
+                dt_lbl.setObjectName("MetricVal")
+                dt_lbl.setStyleSheet("font-size:11px;")
+                c_lbl = QLabel(v_chr)
+                c_lbl.setObjectName("MetricVal")
+                c_lbl.setStyleSheet("font-size:11px;")
+                nt_lbl = QLabel(note_txt)
+                nt_lbl.setObjectName("StudioSub")
+                nt_lbl.setStyleSheet("font-size:10px;")
+
+                apply_b = QPushButton("载入")
+                apply_b.setFixedWidth(48)
+                apply_b.setCursor(Qt.CursorShape.PointingHandCursor)
+                apply_b.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 700;")
+                apply_b.clicked.connect(
+                    lambda _c=False, pt=preset_title: self._select_combo_preset(self.nxt_panel.preset_combo, pt)
+                )
+                self._nxt_ref_row_widgets.append((pill, nt_lbl, apply_b))
+
+                grid.addWidget(pill, ri, 0)
+                grid.addWidget(d_lbl, ri, 1)
+                grid.addWidget(dt_lbl, ri, 2)
+                grid.addWidget(c_lbl, ri, 3)
+                grid.addWidget(nt_lbl, ri, 4)
+                grid.addWidget(apply_b, ri, 5)
+
+            rlay.addWidget(self._nxt_ref_table_body)
+
+            def _toggle_nxt_ref() -> None:
+                vis = not self._nxt_ref_table_body.isVisible()
+                self._nxt_ref_table_body.setVisible(vis)
+                if self._lang == "en":
+                    self.btn_nxt_ref_toggle.setText("Hide ▴" if vis else "Show ▾")
+                else:
+                    self.btn_nxt_ref_toggle.setText("收起 ▴" if vis else "展开 ▾")
+
+            self.btn_nxt_ref_toggle.clicked.connect(_toggle_nxt_ref)
+            return ref_card
+
         def _build_page_noisex(self) -> None:
             nxt_qt = mod_nxt.get_qt_Exports()
             self.nxt_panel = nxt_qt["NoiseXConfigPanel"]()
             self.nxt_chips = PresetChipBar(
                 [
-                    ("Ha 标准净底", "Ha Standard (0.90)", "ASI294MM Gain120 Ha 标准降噪"),
-                    ("OIII/SII 护弱壳", "OIII/SII Faint Shell", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
-                    ("SHO 合成精修", "SHO/HOO Palette", "SHO/HOO 合成图降噪"),
-                    ("轻柔细节优先", "Gentle Detail-First", "轻柔细节优先 (Gentle Detail First)"),
+                    ("通用均衡(0.82)", "Universal (0.82)", "通用均衡默认降噪 (Universal Balanced Denoise)"),
+                    ("Ha 标准(0.88)", "Ha 656nm (0.88)", "ASI294MM Gain120 Ha 标准降噪"),
+                    ("OIII/SII 护壳", "OIII/SII Shell", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
+                    ("L 明度保锐", "L Detail (0.76)", "宽带 L 明度高保真降噪 (Luminance Sharp Detail)"),
+                    ("R / G 单通道", "Mono R/G (0.84)", "宽带 R / G 单通道均衡降噪 (Mono Red / Green)"),
+                    ("B 蓝消天光", "Mono B (0.90)", "宽带 B 蓝通道天光净底 (Mono Blue Skyglow Clean)"),
+                    ("RGB 明度+彩噪", "RGB Luma+Chroma", "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)"),
+                    ("OSC 深度消彩斑", "OSC/IFN Chroma", "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)"),
+                    ("RGB 仅除彩噪", "Chroma-Only", "宽带 RGB 仅除彩噪保明度颗粒 (RGB Chroma-Only)"),
+                    ("SHO/HOO 合成", "SHO/HOO (0.85)", "SHO/HOO 合成图降噪"),
                 ],
-                cols=2,
+                cols=3,
             )
             self.nxt_chips.chip_clicked.connect(self.nxt_panel.preset_combo.setCurrentText)
             self.nxt_panel.preset_combo.currentTextChanged.connect(self.nxt_chips.sync_active_key)
@@ -1683,11 +1775,13 @@ def launch_nebula_glass_studio(
             self.nxt_panel.params_changed.connect(self._update_pipeline_cards)
             self.nxt_chips.sync_active_key(self.nxt_panel.preset_combo.currentText())
 
+            nxt_ref_card = self._build_noisex_reference_card()
             page = self._wrap_glass_page(
-                "◆ NoiseXTerminator v4 — IMX492 物理建模与 Drizzle 相关噪点净除",
-                "专攻 2× Drizzle 配准橘皮相关噪声与 ASI294MM Pro RTS 随机电报热噪点，保留天鹅绒级背景与锐利暗丝。",
+                "◆ NoiseXTerminator v4 — 窄带 & 宽带 LRGB / RGB 明度彩噪解耦降噪",
+                "内嵌 IMX492 量子效率与 2× Drizzle 噪声建模；宽带 RGB 自动在联动 MTF 的 Y/Cb/Cr 空间消除红绿蓝彩斑并 100% 保护明度锐度与恒星色彩。",
                 self.nxt_chips,
                 self.nxt_panel,
+                extra_card=nxt_ref_card,
             )
             self.stack.addWidget(page)
 
@@ -2196,13 +2290,13 @@ def launch_nebula_glass_studio(
                 (
                     tr(
                         lg,
-                        "◆ NoiseXTerminator v4 — IMX492 物理建模与 Drizzle 相关噪点净除",
-                        "◆ NoiseXTerminator v4 — IMX492 Sensor Physics & Drizzle Correlated Denoiser",
+                        "◆ NoiseXTerminator v4 — 窄带 & 宽带 LRGB / RGB 明度彩噪解耦降噪",
+                        "◆ NoiseXTerminator v4 — Narrowband & Broadband RGB Luma-Chroma Denoiser",
                     ),
                     tr(
                         lg,
-                        "专攻 2× Drizzle 配准橘皮相关噪声与 ASI294MM Pro RTS 随机电报热噪点，保留天鹅绒级背景与锐利暗丝。",
-                        "Eliminates 2× Drizzle correlated mottled noise and ASI294MM Pro RTS warm pixels while preserving faint OIII/SII outer shells and natural sky grain.",
+                        "内嵌 IMX492 量子效率与 2× Drizzle 噪声建模；宽带 RGB 自动在联动 MTF 的 Y/Cb/Cr 空间消除红绿蓝彩斑并 100% 保护明度锐度与恒星色彩。",
+                        "Models IMX492 QE, RTS & 2× Drizzle noise; decouples 3-ch RGB in linked-MTF Y/Cb/Cr space to erase color blotches with 100% luminance & star-color fidelity.",
                     ),
                 ),
             ]
@@ -2327,13 +2421,41 @@ def launch_nebula_glass_studio(
             self.sxt_panel.row_protect_hii.label.setText(tr(lg, "电离结节保护 (HII Knots):", "Protect HII Knots & Cores:"))
             self.sxt_panel.chk_use_gpu.setText(gpu_lbl)
 
-            # Inner Sub-Panel 3: NoiseXConfigPanel
+            # Inner Sub-Panel 3: NoiseXConfigPanel & 10-Row NoiseX Reference Card
+            self.lbl_nxt_ref_title.setText(
+                tr(
+                    lg,
+                    "✦ 全通道降噪参考设定值 (窄带 + 宽带 L/R/G/B + RGB 彩噪解耦)",
+                    "✦ Per-Channel Denoise Reference (NB + LRGB + RGB)",
+                )
+            )
+            vis_nxt_ref = not self._nxt_ref_table_body.isHidden()
+            self.btn_nxt_ref_toggle.setText(
+                ("Hide ▴" if vis_nxt_ref else "Show ▾") if lg == "en" else ("收起 ▴" if vis_nxt_ref else "展开 ▾")
+            )
+            nxt_ref_cols = (
+                ["Channel", "Denoise", "Detail", "Chroma", "Recommended Strategy", "Preset"]
+                if lg == "en"
+                else ["通道 / 类型", "Denoise", "Detail", "Chroma", "策略要点", "套用"]
+            )
+            for cl, ctxt in zip(self._nxt_ref_col_labels, nxt_ref_cols):
+                cl.setText(ctxt)
+            nxt_rows_src = (
+                NOISEX_CHANNEL_REFERENCE_GUIDE_EN
+                if lg == "en"
+                else getattr(mod_nxt, "NOISEX_CHANNEL_REFERENCE_GUIDE", [])
+            )
+            for (pill, nt_lbl, apply_b), row_t in zip(self._nxt_ref_row_widgets, nxt_rows_src):
+                pill.setText(f"● {row_t[1]}")
+                nt_lbl.setText(row_t[5])
+                apply_b.setText("Load" if lg == "en" else "载入")
+
             nxt_gbs = self.nxt_panel.findChildren(QGroupBox)
             if len(nxt_gbs) >= 4:
-                nxt_gbs[0].setTitle(tr(lg, "✦ 传感器物理感知降噪预设", "✦ Sensor-Aware Denoise Presets"))
-                nxt_gbs[1].setTitle(tr(lg, "✦ 散粒噪声抑制与极弱暗部纹理保护", "✦ Noise Suppression & Faint Detail Protection"))
-                nxt_gbs[2].setTitle(tr(lg, "✦ IMX492 窄带物理先验与热噪点清理", "✦ IMX492 Sensor Physics & RTS Pre-Filter"))
-                nxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling & Hardware Engine"))
+                nxt_gbs[0].setTitle(tr(lg, "✦ 窄带与宽带 LRGB / RGB 降噪预设", "✦ Narrowband + Broadband RGB Denoise Presets"))
+                nxt_gbs[1].setTitle(tr(lg, "✦ 明度散粒降噪、微结构保护与 RGB 彩噪解耦", "✦ Luma Denoise, Detail Guard + RGB Chroma Clean"))
+                nxt_gbs[2].setTitle(tr(lg, "✦ 传感器量子效率先验与热噪点清理", "✦ Sensor QE Noise Profile + RTS Pre-Filter"))
+                nxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling + Hardware Engine"))
                 np_lbls = nxt_gbs[0].findChildren(QLabel)
                 if np_lbls:
                     np_lbls[0].setText(tr(lg, "快速预设:", "Preset:"))
@@ -2341,8 +2463,12 @@ def launch_nebula_glass_studio(
                 if nf_lbls:
                     nf_lbls[0].setText(tr(lg, "滤镜量子效率模型:", "Filter QE Profile:"))
             self.nxt_panel.auto_preset_btn.setText(tr(lg, "✨ 按滤镜推荐", "✨ Auto-Match"))
-            self.nxt_panel.row_denoise.label.setText(tr(lg, "降噪强度 (Denoise Strength):", "Denoise Strength:"))
-            self.nxt_panel.row_detail.label.setText(tr(lg, "暗部微结构保护 (Detail):", "Faint Detail Preservation:"))
+            self.nxt_panel.row_denoise.label.setText(tr(lg, "明度/单通道降噪 (Luma Denoise):", "Luma / Mono Denoise:"))
+            self.nxt_panel.row_detail.label.setText(tr(lg, "暗部微结构保护 (Detail Guard):", "Faint Detail Preservation:"))
+            if hasattr(self.nxt_panel, "row_chroma_denoise"):
+                self.nxt_panel.row_chroma_denoise.label.setText(
+                    tr(lg, "RGB 彩噪专项抑制 (Chroma Denoise):", "RGB Chroma Mottle Clean:")
+                )
             self.nxt_panel.chk_rts_clean.setText(
                 tr(
                     lg,

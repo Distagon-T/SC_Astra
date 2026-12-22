@@ -103,11 +103,17 @@ _OEM_IMX492_QE_VALUES = np.array(
 
 FILTER_CODES: dict[str, float] = {
     "Broadband": 0.0,
+    "Universal": 0.0,
+    "L": 0.00,
+    "G": 0.08,
+    "RGB": 0.12,
+    "R": 0.18,
     "Ha": 0.25,
+    "B": 0.32,
     "OIII": 0.50,
+    "HOO": 0.65,
     "SII": 0.75,
     "SHO": 0.85,
-    "HOO": 0.65,
 }
 
 FILTER_WAVELENGTHS_NM: dict[str, float] = {

@@ -128,7 +128,7 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
         "run_nxt": True,
         "bxt_preset": "通用均衡默认 (Universal Balanced — 窄带/宽带通用)",
         "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
-        "nxt_preset": "轻柔细节优先 (Gentle Detail First)",
+        "nxt_preset": "通用均衡默认降噪 (Universal Balanced Denoise)",
     },
     "通用全场景去星流水线 (Universal Starless: BXT → SXT → NXT)": {
         "aliases": ("universal_starless", "starless_full"),
@@ -137,7 +137,7 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
         "run_nxt": True,
         "bxt_preset": "通用均衡默认 (Universal Balanced — 窄带/宽带通用)",
         "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
-        "nxt_preset": "ASI294MM Gain120 Ha 标准降噪",
+        "nxt_preset": "通用均衡默认降噪 (Universal Balanced Denoise)",
     },
     "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)": {
         "aliases": ("ha", "linear_full", "gold"),
@@ -182,7 +182,7 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
         "run_nxt": True,
         "bxt_preset": "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)",
         "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
-        "nxt_preset": "轻柔细节优先 (Gentle Detail First)",
+        "nxt_preset": "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)",
     },
     "宽带 RGB 反射/暗分子云全流程 (Broadband Nebula: BXT → SXT → NXT)": {
         "aliases": ("rgb_nebula", "reflection", "ifn"),
@@ -191,7 +191,7 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
         "run_nxt": True,
         "bxt_preset": "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)",
         "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
-        "nxt_preset": "轻柔细节优先 (Gentle Detail First)",
+        "nxt_preset": "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)",
     },
     "保留星点仅锐化+降噪 (Keep Stars: BXT → NXT)": {
         "aliases": ("keep_stars", "bxt_nxt"),
@@ -327,6 +327,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--protect-hii-knots", "--protect_hii_knots", dest="protect_hii_knots", type=float, default=None)
     p.add_argument("--denoise", type=float, default=None)
     p.add_argument("--detail", type=float, default=None)
+    p.add_argument("--chroma-denoise", "--chroma_denoise", dest="chroma_denoise", type=float, default=None)
     p.add_argument("--filter-override", "--filter_override", dest="filter_override", type=str, default=None)
     p.add_argument("--tile-size", "--tile_size", dest="tile_size", type=int, default=None)
     p.add_argument("--use-gpu", "--use_gpu", dest="use_gpu", action="store_true", default=None)
@@ -400,6 +401,8 @@ def build_pipeline_config_from_args(
         nxt_p.denoise = float(np.clip(args.denoise, 0.0, 1.0))
     if args.detail is not None:
         nxt_p.detail = float(np.clip(args.detail, 0.0, 1.0))
+    if getattr(args, "chroma_denoise", None) is not None:
+        nxt_p.chroma_denoise = float(np.clip(args.chroma_denoise, 0.0, 1.0))
     if args.filter_override is not None:
         nxt_p.filter_override = mod_nxt.normalize_filter_override(args.filter_override)
     if args.tile_size is not None:
@@ -442,6 +445,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "protect_hii_knots",
         "denoise",
         "detail",
+        "chroma_denoise",
         "filter_override",
         "tile_size",
         "use_gpu",

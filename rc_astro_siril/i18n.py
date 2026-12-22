@@ -121,9 +121,16 @@ PRESET_KEY_TO_EN: Dict[str, str] = {
     "线性窄带无损去星 (Linear Narrowband + Save Stars)": "Linear Flux-Conserving Star Removal + Save Stars",
     "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)": "OIII Giant Halo Removal + HII Knot Protection",
     "已拉伸图像反滤色去星 (Stretched Unscreen Stars)": "Stretched Image Unscreen Star Removal",
-    # NoiseX Presets (4)
-    "ASI294MM Gain120 Ha 标准降噪": "Ha Standard Physics Denoise (IMX492 Gain 120)",
+    # NoiseX Presets (11)
+    "通用均衡默认降噪 (Universal Balanced Denoise)": "Universal Balanced Denoise (Mono & Color Default)",
+    "ASI294MM Gain120 Ha 标准降噪": "Ha 656nm Standard Physics Denoise (Gain 120)",
     "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)": "OIII / SII Faint Outer Shell Preservation",
+    "宽带 L 明度高保真降噪 (Luminance Sharp Detail)": "Broadband L — Luminance High-Detail Denoise",
+    "宽带 R / G 单通道均衡降噪 (Mono Red / Green)": "Broadband R / G — Mono Red & Green Balanced",
+    "宽带 B 蓝通道天光净底 (Mono Blue Skyglow Clean)": "Broadband B — Mono Blue Skyglow Suppression",
+    "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)": "Broadband RGB — Luma Detail + Chroma Mottle Clean",
+    "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)": "Broadband RGB / OSC — Deep Color-Blotch Removal",
+    "宽带 RGB 仅除彩噪保明度颗粒 (RGB Chroma-Only)": "Broadband RGB — Chroma-Only Denoise (100% Luma)",
     "SHO/HOO 合成图降噪": "SHO / HOO 3-Channel Palette Denoise",
     "轻柔细节优先 (Gentle Detail First)": "Universal Gentle Detail-First Denoise",
     # Suite Workflow Presets (8)
@@ -166,4 +173,19 @@ CHANNEL_REFERENCE_GUIDE_EN: List[Tuple[str, str, str, str, str, str, str]] = [
     ("RGB", "RGB Galaxy", "0.20", "-0.05", "0.68", "3-ch FWHM align + preserve star color", "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"),
     ("RGB", "RGB Refl / IFN", "0.18", " 0.00", "0.48", "Smooth scattering dust without grain", "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)"),
     ("RGB", "LRGB Chroma", "Correct", " 0.00", "0.00", "Correct Only: align PSF, 0 chroma noise", "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)"),
+]
+
+# 10-Row NoiseX Per-Channel Denoising Reference Matrix in English:
+# (band_key, ch_label_en, v_denoise, v_detail, v_chroma, note_en, canonical_preset_key)
+NOISEX_CHANNEL_REFERENCE_GUIDE_EN: List[Tuple[str, str, str, str, str, str, str]] = [
+    ("Universal", "Universal", "0.82", "0.24", "0.68", "Safe baseline for any mono/color FITS", "通用均衡默认降噪 (Universal Balanced Denoise)"),
+    ("Ha", "Ha (656nm)", "0.88", "0.22", "0.00", "Clean dark sky + crisp pillar rims", "ASI294MM Gain120 Ha 标准降噪"),
+    ("OIII", "OIII / SII", "0.92", "0.28", "0.00", "Deep sky clean + faint outer shell guard", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
+    ("L", "L Luminance", "0.76", "0.32", "0.00", "Preserve LRGB spatial dust resolution", "宽带 L 明度高保真降噪 (Luminance Sharp Detail)"),
+    ("G", "Mono R / G", "0.84", "0.24", "0.00", "High-QE broadband mono red/green clean", "宽带 R / G 单通道均衡降噪 (Mono Red / Green)"),
+    ("B", "B Blue (450nm)", "0.90", "0.20", "0.00", "Suppress Rayleigh blue skyglow noise", "宽带 B 蓝通道天光净底 (Mono Blue Skyglow Clean)"),
+    ("RGB", "RGB Composite", "0.80", "0.28", "0.85", "Y/Cb/Cr split: sharp luma + clean mottle", "宽带 RGB 合成图 — 明度保锐+强除彩噪 (RGB Luma + Chroma)"),
+    ("RGB", "OSC / IFN RGB", "0.86", "0.26", "0.92", "Eliminate Bayer/Drizzle color blotches", "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)"),
+    ("RGB", "Chroma-Only", "0.00", "0.35", "0.90", "100% raw luma grain, erase color mottle", "宽带 RGB 仅除彩噪保明度颗粒 (RGB Chroma-Only)"),
+    ("SHO", "SHO / HOO", "0.85", "0.20", "0.35", "3-ch narrowband palette sky & hue clean", "SHO/HOO 合成图降噪"),
 ]

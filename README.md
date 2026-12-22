@@ -22,7 +22,7 @@
 
 - **✦ `BlurXTerminator` (`BlurXNet`, 13.44M params)**: Fits a spatially-variant `3×3` elliptical Moffat PSF field across the frame to correct off-axis coma, trefoil, and guiding elongation, tighten bloated `OIII` filter halos, and recover crisp Bok globules and dust pillars with an asymmetric dark-ringing ("panda-eye") guard. Includes **Broadband `L / R / G / B / RGB` Polychromatic Star-FWHM Alignment** (converging R/G/B star profiles to the sharpest channel to eliminate blue/violet chromatic fringes while preserving true `B–V` blackbody star colors) plus an embedded **11-channel interactive reference & 1-click preset matrix**.
 - **★ `StarXTerminator` (`StarXNet`, 21.33M params)**: Multi-scale dilated receptive field removes wide stellar halos and Newtonian diffraction spikes via strictly non-negative flux decomposition, automatically exporting `stars_<stem>.fit` (supporting both linear flux conservation $S = I - N$ and non-linear `Unscreen` $S = (I - N)/(1 - N)$) while retaining **`94.74%`** of compact extragalactic cores and `HII` emission knots.
-- **◆ `NoiseXTerminator` (`NoiseXNet`, 20.95M params)**: Conditioned on empirical Sony IMX492 OEM quantum efficiency curves, Gain-120 HCG read-noise step physics, star-preserving Random Telegraph Signal (RTS) warm-pixel pre-filtering, and `2× Drizzle` spatially-correlated noise modeling—eliminating mottled "orange-peel" noise while preserving ultra-faint `OIII` outer shells and `SII` shock filaments.
+- **◆ `NoiseXTerminator` (`NoiseXNet`, 20.95M params)**: Conditioned on empirical Sony IMX492 OEM quantum efficiency curves, Gain-120 HCG read-noise step physics, star-preserving Random Telegraph Signal (RTS) warm-pixel pre-filtering, and `2× Drizzle` spatially-correlated noise modeling—eliminating mottled "orange-peel" noise while preserving ultra-faint `OIII` outer shells and `SII` shock filaments. Includes **Broadband `L / R / G / B` wavelength priors & 3-Channel `RGB` Luminance–Chrominance (`Rec.709 Y/Cb/Cr`) Decoupled Denoising** (`chroma_denoise`, including a `Chroma-Only` 100%-luma mode) that erases OSC/Drizzle green-magenta-blue color blotches with zero SPCC background color shift and 100% `B–V` star-color retention, plus an embedded **10-channel interactive reference matrix**.
 - **▶ `NebulaGlass AI Studio v4` Workstation UI**: A Retina/HiDPI-crisp 5-tab PyQt6 workstation featuring an **interactive Before/After draggable split-curtain viewport**, **`3×` twin nearest-neighbor pixel loupe**, **live 72-bin logarithmic MTF histogram sparkline**, **wavelength-coded telemetry HUD**, **suffix-routed multi-file Batch Processor**, **3 observatory themes** (`Deep Obsidian`, `Night-Vision Red`, `Starlight White`), and **1-click live `🌐 EN / 中文` UI switching**.
 
 ---
@@ -42,11 +42,11 @@
 
 Launching **`SC_Astra_Studio_EN`** (or any SC_Astra script from Siril 1.4's **`Scripts`** menu) opens **`NebulaGlass AI Studio v4`**. Non-Chinese operating systems automatically boot in **English**, and you can toggle between **English** and **Chinese** live at any moment via the top-right **`🌐 EN / 中文`** button:
 
-| 🌌 Deep Obsidian Theme (`BlurX` + 11-Channel Reference Matrix) | ▤ Suffix-Routed Multi-File Batch Processor (`*_Ha / *_OIII / *_L / *_RGB`) |
+| 🌌 Deep Obsidian Theme (`BlurX` + 11-Channel Reference Matrix) | ◆ `NoiseX` RGB Luma–Chroma Decoupled Denoiser (`Y/Cb/Cr` + 10-Row Reference) |
 | :---: | :---: |
-| ![SC_Astra English Obsidian UI](docs/images/nebula_glass_ui_en_obsidian.png) | ![SC_Astra English Batch UI](docs/images/nebula_glass_ui_en_batch.png) |
-| **🔴 Night-Vision Red Theme (Zero Blue-Light Observatory Mode)** | **▶ 1-Click Full Pipeline (`BXT → SXT → NXT`) Split-Curtain Compare** |
-| ![SC_Astra Night-Vision Red UI](docs/images/nebula_glass_ui_night_red.png) | ![SC_Astra Pipeline UI](docs/images/nebula_glass_ui_obsidian.png) |
+| ![SC_Astra English Obsidian UI](docs/images/nebula_glass_ui_en_obsidian.png) | ![SC_Astra NoiseX RGB UI](docs/images/nebula_glass_ui_noisex_rgb_en.png) |
+| **▤ Suffix-Routed Multi-File Batch Processor (`*_Ha / *_OIII / *_L / *_RGB`)** | **🔴 Night-Vision Red Theme (Zero Blue-Light Observatory Mode)** |
+| ![SC_Astra English Batch UI](docs/images/nebula_glass_ui_en_batch.png) | ![SC_Astra Night-Vision Red UI](docs/images/nebula_glass_ui_night_red.png) |
 
 ---
 

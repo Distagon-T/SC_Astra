@@ -22,7 +22,7 @@
 
 - **✦ `BlurXTerminator` (`BlurXNet`, 13.44M 参数)**：逐网格拟合空间可变椭圆 Moffat PSF，一键修复边缘彗差/三叶像差/导星拖线、收紧 OIII 滤镜星晕、锐化博克球与暗尘埃柱，内置非对称暗环惩罚杜绝亮星云上的“熊猫眼”；**同时支持宽带 `L / R / G / B / RGB` 多色差星径自动对齐（以最锐通道 FWHM 统一消除蓝紫星边并完整保留恒星 B-V 黑体色温）**，并在操作 UI 中直接内嵌 11 通道参考设定速查与一键载入表。
 - **★ `StarXTerminator` (`StarXNet`, 21.33M 参数)**：多尺度空洞卷积大感受野剥离亮星晕与十字星芒，严格非负星点通量分解，自动导出独立星点层 `stars_<文件名>.fit`（支持线性加减与非线性反滤色 `Unscreen`），实测 **`94.74%`** 完整保留紧凑星系核与 HII 电离亮结。
-- **◆ `NoiseXTerminator` (`NoiseXNet`, 20.95M 参数)**：内嵌 Sony IMX492 OEM 量子效率曲线、Gain 120 HCG 读出噪声、RTS 随机电报热像素护星预滤除与 `2× Drizzle` 配准空间相关噪点建模，净除橘皮噪点同时完整守护微弱 OIII 外壳与 SII 激波丝。
+- **◆ `NoiseXTerminator` (`NoiseXNet`, 20.95M 参数)**：内嵌 Sony IMX492 OEM 量子效率曲线、Gain 120 HCG 读出噪声、RTS 随机电报热像素护星预滤除与 `2× Drizzle` 配准空间相关噪点建模，净除橘皮噪点同时完整守护微弱 OIII 外壳与 SII 激波丝；**同时支持宽带 `L / R / G / B` 单通道量子效率先验与 3 通道 `RGB / OSC` 明度–彩噪解耦降噪（色彩联动可逆 MTF 下的 `Rec.709 Y/Cb/Cr` 空间强除红绿蓝背景彩斑、支持 `100%` 保明度颗粒的「仅除彩噪」模式、零 SPCC 背景偏色且完好保护恒星 B-V 色彩）**，并在 UI 内嵌 10 通道降噪参考速查与一键载入表。
 - **▶ `NebulaGlass AI Studio v4` 全新中英双语交互界面**：内置 **右上角 `🌐 EN / 中文` 实时零重启语言切换**（并附带 `SC_Astra_Studio_EN` 英文版直启菜单项）、**交互式前后拉帘分屏对比画布**、**`3×` 双联像素放大镜**、**72-Bin 对数 MTF 实时直方图**、**波长色标遥测 HUD**、**按文件后缀智能路由批量处理** 与 **三套天文台主题**。
 
 ---
@@ -45,8 +45,8 @@
 | 🌌 深空黑曜石主题（一键全流程 `BXT→SXT→NXT` 拉帘对比） | 🔴 暗夜红光护眼主题（`BlurX` 空间可变 PSF 反卷积预览） |
 | :---: | :---: |
 | ![SC_Astra Obsidian UI](docs/images/nebula_glass_ui_obsidian.png) | ![SC_Astra Night-Vision Red UI](docs/images/nebula_glass_ui_night_red.png) |
-| **✦ 全通道（窄带 + L/R/G/B/RGB）参考设定速查与一键载入** | **🌐 English Edition UI（英文版界面与后缀批量处理工作台）** |
-| ![SC_Astra Channel Reference UI](docs/images/nebula_glass_ui_blurx_ref_obsidian.png) | ![SC_Astra English UI](docs/images/nebula_glass_ui_en_obsidian.png) |
+| **✦ 全通道（窄带 + L/R/G/B/RGB）参考设定速查与一键载入** | **◆ `NoiseX` 宽带 RGB 明度/彩噪解耦与 10 通道降噪参考表** |
+| ![SC_Astra Channel Reference UI](docs/images/nebula_glass_ui_blurx_ref_obsidian.png) | ![SC_Astra NoiseX RGB UI](docs/images/nebula_glass_ui_noisex_rgb_en.png) |
 
 ---
 
