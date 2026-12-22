@@ -351,6 +351,55 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         self.assertEqual(reply, "CLOSING")
         self.assertFalse(win1.isVisible(), "Idle first window must close automatically when a new instance launches!")
 
+    def test_broadband_lrgb_channel_detection_psf_align_and_reference_guide(self) -> None:
+        """Verify L/R/G/B/RGB filter & filename detection, RGB polychromatic PSF align, and 10-row UI reference guide."""
+        import RC_BlurXTerminator as mod_bxt
+        from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+        from rc_astro_siril.sensor_physics import analyze_fits_context, detect_specific_channel
+
+        # 1. Header & post-DBE filename channel recognition
+        self.assertEqual(detect_specific_channel(None, "Ha_DBE.fit", 1), "Ha")
+        self.assertEqual(detect_specific_channel(None, "OIII_stack.fit", 1), "OIII")
+        self.assertEqual(detect_specific_channel("Luminance", None, 1), "L")
+        self.assertEqual(detect_specific_channel("Red", None, 1), "R")
+        self.assertEqual(detect_specific_channel(None, "G_DBE.fit", 1), "G")
+        self.assertEqual(detect_specific_channel(None, "B_linear.fit", 1), "B")
+        self.assertEqual(detect_specific_channel(None, "M31_master.fit", 3), "RGB")
+
+        rng = np.random.default_rng(314)
+        dummy = (0.02 + 0.003 * rng.random((128, 128), dtype=np.float32)).astype(np.float32)
+        ctx_b = analyze_fits_context(dummy, header_dict={}, filename_hint="B_DBE.fit")
+        self.assertEqual(ctx_b.channel_band, "B")
+        self.assertAlmostEqual(ctx_b.wavelength_nm, 450.0, places=1)
+        self.assertIn("Blue 450nm", mod_bxt.recommend_blurx_preset_for_context(ctx_b))
+
+        ctx_ha_dbe = analyze_fits_context(dummy, header_dict={}, filename_hint="Ha_DBE.fit")
+        self.assertEqual(ctx_ha_dbe.filter_name, "Ha")
+        self.assertIn("Ha Crisp", mod_bxt.recommend_blurx_preset_for_context(ctx_ha_dbe))
+
+        # 2. Polychromatic 3-channel RGB PSF alignment (bloated Blue stars aligned to sharp Green)
+        rgb = (0.02 + 0.002 * rng.random((3, 192, 192), dtype=np.float32)).astype(np.float32)
+        k_r = render_elliptical_moffat_kernel(19, 3.0, 2.9, 0.0)
+        k_g = render_elliptical_moffat_kernel(19, 2.5, 2.4, 0.0)
+        k_b = render_elliptical_moffat_kernel(19, 4.3, 4.1, 0.0)  # Bloated Blue channel!
+        for sy, sx in ((48, 52), (96, 110), (142, 74), (60, 145), (140, 140)):
+            rgb[0, sy - 9 : sy + 10, sx - 9 : sx + 10] += 0.65 * (k_r / k_r.max())
+            rgb[1, sy - 9 : sy + 10, sx - 9 : sx + 10] += 0.65 * (k_g / k_g.max())
+            rgb[2, sy - 9 : sy + 10, sx - 9 : sx + 10] += 0.65 * (k_b / k_b.max())
+        rgb = np.clip(rgb, 0.0, 1.0)
+
+        out_rgb, info_rgb = processors.run_blurx(
+            rgb,
+            processors.BlurXParams(sharpen_stars=0.20, adjust_halos=-0.05, sharpen_nonstellar=0.60, rgb_align_psf=True),
+        )
+        self.assertEqual(out_rgb.shape, (3, 192, 192))
+        self.assertTrue(info_rgb["rgb_psf_aligned"])
+
+        # 3. Verify all 10 rows of CHANNEL_REFERENCE_GUIDE resolve to valid presets
+        self.assertEqual(len(mod_bxt.CHANNEL_REFERENCE_GUIDE), 10)
+        for _band, _lbl, _vs, _vh, _vn, _note, preset_title in mod_bxt.CHANNEL_REFERENCE_GUIDE:
+            self.assertIn(preset_title, mod_bxt.BLURX_PRESETS)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

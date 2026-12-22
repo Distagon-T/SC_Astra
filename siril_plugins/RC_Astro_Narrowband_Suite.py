@@ -157,6 +157,24 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
         "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
         "nxt_preset": "SHO/HOO 合成图降噪",
     },
+    "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)": {
+        "aliases": ("rgb", "lrgb", "galaxy", "l"),
+        "run_bxt": True,
+        "run_sxt": False,
+        "run_nxt": True,
+        "bxt_preset": "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)",
+        "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
+        "nxt_preset": "轻柔细节优先 (Gentle Detail First)",
+    },
+    "宽带 RGB 反射/暗分子云全流程 (Broadband Nebula: BXT → SXT → NXT)": {
+        "aliases": ("rgb_nebula", "reflection", "ifn"),
+        "run_bxt": True,
+        "run_sxt": True,
+        "run_nxt": True,
+        "bxt_preset": "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)",
+        "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
+        "nxt_preset": "轻柔细节优先 (Gentle Detail First)",
+    },
     "保留星点仅锐化+降噪 (Keep Stars: BXT → NXT)": {
         "aliases": ("keep_stars", "bxt_nxt"),
         "run_bxt": True,
@@ -177,13 +195,16 @@ def _require_rc_backend() -> None:
 
 
 def recommend_suite_workflow_for_context(ctx: Any) -> str:
+    band = str(getattr(ctx, "channel_band", getattr(ctx, "filter_name", "Broadband"))).upper()
     flt = str(getattr(ctx, "filter_name", "Broadband")).upper()
     ch = int(getattr(ctx, "channels", 1))
-    if ch == 3 or flt in ("SHO", "HOO"):
+    if flt in ("SHO", "HOO") or band in ("SHO", "HOO"):
         return "SHO / HOO 线性合成图一键精修流水线 (Composite Full)"
-    if flt == "OIII":
+    if band in ("RGB", "L", "R", "G", "B") or (ch == 3 and flt == "BROADBAND"):
+        return "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)"
+    if flt == "OIII" or band == "OIII":
         return "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"
-    if flt == "SII":
+    if flt == "SII" or band == "SII":
         return "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"
     return "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"
 

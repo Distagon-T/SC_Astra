@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -115,6 +116,20 @@ FILTER_WAVELENGTHS_NM: dict[str, float] = {
     "SII": 672.4,
     "SHO": 550.0,
     "HOO": 550.0,
+    "Broadband": 550.0,
+}
+
+CHANNEL_WAVELENGTHS_NM: dict[str, float] = {
+    "Ha": 656.28,
+    "OIII": 500.7,
+    "SII": 672.4,
+    "SHO": 550.0,
+    "HOO": 550.0,
+    "L": 550.0,
+    "R": 640.0,
+    "G": 532.0,
+    "B": 450.0,
+    "RGB": 550.0,
     "Broadband": 550.0,
 }
 
@@ -233,6 +248,59 @@ def normalize_filter_name(raw_filter: Optional[str], channels: int = 1) -> str:
     return "Broadband"
 
 
+def detect_specific_channel(
+    raw_filter: Optional[str] = None,
+    filename: Optional[str] = None,
+    channels: int = 1,
+) -> str:
+    """
+    Identify specific narrowband OR broadband optical band (`Ha`, `OIII`, `SII`, `SHO`, `HOO`,
+    `L`, `R`, `G`, `B`, `RGB`, `Broadband`) from FITS `FILTER` header with intelligent fallback
+    to filename stem tokens (e.g. `Ha_DBE.fit`, `B_stack.fit`, `L_master.fit`, `RGB_SPCC.fit`).
+    """
+    nb = normalize_filter_name(raw_filter, channels=channels)
+    if nb != "Broadband":
+        return nb
+
+    def _match_broadband_token(tok_upper: str) -> Optional[str]:
+        if tok_upper in ("RGB", "LRGB", "OSC", "COLOR"):
+            return "RGB"
+        if tok_upper in ("L", "LUM", "LUMINANCE", "CLEAR", "IRCUT", "UVIR", "CLS"):
+            return "L"
+        if tok_upper in ("R", "RED"):
+            return "R"
+        if tok_upper in ("G", "GREEN", "GRN"):
+            return "G"
+        if tok_upper in ("B", "BLUE", "BLU"):
+            return "B"
+        return None
+
+    if raw_filter and str(raw_filter).strip():
+        rf_clean = re.sub(r"[^A-Za-z0-9]+", " ", str(raw_filter).strip()).upper().split()
+        for t in rf_clean:
+            hit = _match_broadband_token(t)
+            if hit:
+                return "RGB" if (channels == 3 and hit in ("L", "R", "G", "B")) else hit
+
+    if filename and str(filename).strip():
+        stem = Path(str(filename).strip()).stem
+        while stem.lower().endswith((".fit", ".fits", ".fts")):
+            stem = Path(stem).stem
+        tokens = [t.upper() for t in re.split(r"[^A-Za-z0-9]+", stem) if t]
+        for t in tokens:
+            nb_tok = normalize_filter_name(t, channels=channels)
+            if nb_tok != "Broadband":
+                return nb_tok
+        for t in tokens:
+            hit = _match_broadband_token(t)
+            if hit:
+                return "RGB" if (channels == 3 and hit in ("L", "R", "G", "B")) else hit
+
+    if channels == 3:
+        return "RGB"
+    return "Broadband"
+
+
 def estimate_asi294mm_read_noise(gain: int, binning: int = 2) -> float:
     """Return ZWO ASI294MM Pro read noise (e- RMS) modeling the Gain=120 HCG step.
 
@@ -275,6 +343,7 @@ class FITSContext:
     width: int
     bg_median: float
     bg_sigma: float
+    channel_band: str = "Broadband"
 
 
 def _extract_meta_field(
@@ -343,6 +412,7 @@ def analyze_fits_context(
     pixels: np.ndarray,
     keywords: Any = None,
     header_dict: Optional[dict] = None,
+    filename_hint: Optional[str] = None,
 ) -> FITSContext:
     """Analyze pixel statistics & FITS headers (`sirilpy.FKeywords` or `dict`/`fits.Header`)."""
     if isinstance(keywords, Mapping) and header_dict is None:
@@ -392,15 +462,17 @@ def analyze_fits_context(
     cam_upper = camera.upper()
     is_asi294mm = bool("294" in cam_upper or "IMX492" in cam_upper)
 
-    # Filter & wavelength & IMX492 QE
+    # Filter & wavelength & IMX492 QE (with specific L/R/G/B/RGB & post-DBE filename recognition)
     raw_filt = _extract_meta_field(
         keywords, header_dict, ("filter",), ("FILTER", "FILT", "FILTER1")
     )
-    filter_name = normalize_filter_name(
-        str(raw_filt) if raw_filt is not None else None, channels=channels
-    )
+    raw_filt_str = str(raw_filt) if raw_filt is not None else None
+    filter_name = normalize_filter_name(raw_filt_str, channels=channels)
+    channel_band = detect_specific_channel(raw_filt_str, filename=filename_hint, channels=channels)
+    if filter_name == "Broadband" and channel_band in ("Ha", "OIII", "SII", "SHO", "HOO"):
+        filter_name = channel_band
     filter_code = float(FILTER_CODES[filter_name])
-    wavelength_nm = float(FILTER_WAVELENGTHS_NM[filter_name])
+    wavelength_nm = float(CHANNEL_WAVELENGTHS_NM.get(channel_band, FILTER_WAVELENGTHS_NM[filter_name]))
     qe = float(get_imx492_qe(wavelength_nm, filter_name=filter_name))
 
     # Binning & pixel size (ASI294MM Pro: Bin1=2.315um 47MP, Bin2=4.63um 11.7MP)
@@ -514,6 +586,7 @@ def analyze_fits_context(
         width=width,
         bg_median=bg_median,
         bg_sigma=bg_sigma,
+        channel_band=channel_band,
     )
 
 

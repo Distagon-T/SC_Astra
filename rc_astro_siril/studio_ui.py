@@ -61,7 +61,7 @@ def get_accelerator_checkbox_label() -> str:
 
 
 def filter_accent_colors(filter_name: str, theme: str = "obsidian") -> Tuple[str, str]:
-    """Return `(fg_hex, bg_hex)` tailored to astronomical narrowband emission wavelengths."""
+    """Return `(fg_hex, bg_hex)` tailored to narrowband & broadband L/R/G/B/RGB wavelengths."""
     if theme == "night_red":
         return "#ff6b7a", "#320810"
     fn = str(filter_name or "Broadband").upper()
@@ -73,6 +73,16 @@ def filter_accent_colors(filter_name: str, theme: str = "obsidian") -> Tuple[str
         return "#ffb703", "#3a2505"  # [SII] 672.4nm sulfur amber
     if fn in ("SHO", "HOO"):
         return "#a78bfa", "#241646"  # Hubble / Bicolor violet-gold
+    if fn == "L":
+        return "#e2e8f0", "#1e293b"  # Luminance crisp silver-white
+    if fn == "R":
+        return "#fb7185", "#3f121d"  # Broadband Red 640nm ruby
+    if fn == "G":
+        return "#4ade80", "#0b3320"  # Broadband Green 532nm emerald
+    if fn == "B":
+        return "#60a5fa", "#10254a"  # Broadband Blue 450nm sapphire
+    if fn == "RGB":
+        return "#38bdf8", "#0c2d48"  # Polychromatic RGB sky-cyan
     return "#38bdf8", "#0c2d48"
 
 
@@ -1287,7 +1297,14 @@ def launch_nebula_glass_studio(
         # -----------------------------------------------------------------
         # Tool Pages Construction (Reusing verified panel logic with modern glass styling)
         # -----------------------------------------------------------------
-        def _wrap_glass_page(self, heading: str, desc: str, chips: PresetChipBar, inner_panel: QWidget) -> QWidget:
+        def _wrap_glass_page(
+            self,
+            heading: str,
+            desc: str,
+            chips: PresetChipBar,
+            inner_panel: QWidget,
+            extra_card: Optional[QWidget] = None,
+        ) -> QWidget:
             page = QWidget()
             lay = QVBoxLayout(page)
             lay.setContentsMargins(2, 2, 4, 2)
@@ -1308,6 +1325,9 @@ def launch_nebula_glass_studio(
             c_lay.addWidget(chips)
             lay.addWidget(card)
 
+            if extra_card is not None:
+                lay.addWidget(extra_card)
+
             # Update GPU checkbox & compact overly wide labels so left scroll pane fits 545px cleanly
             gpu_lbl = get_accelerator_checkbox_label()
             if hasattr(inner_panel, "chk_use_gpu"):
@@ -1315,6 +1335,8 @@ def launch_nebula_glass_studio(
                 inner_panel.chk_use_gpu.toggled.connect(self._refresh_hud_labels)
             if hasattr(inner_panel, "chk_correct_only"):
                 inner_panel.chk_correct_only.setText("仅修正边缘彗差与导星拖线，不额外缩星 (Correct Only)")
+            if hasattr(inner_panel, "chk_rgb_align"):
+                inner_panel.chk_rgb_align.setText("宽带 RGB 三通道星径自动对齐消色边 (以最锐通道 FWHM 消除蓝紫星边)")
             if hasattr(inner_panel, "chk_large_overlap"):
                 inner_panel.chk_large_overlap.setText("大重叠 128px + 64px 宏观背景上下文 (完整剥离 OIII 大光晕)")
             for gb in inner_panel.findChildren(QWidget):
@@ -1329,16 +1351,99 @@ def launch_nebula_glass_studio(
             lay.addStretch(1)
             return page
 
+        def _build_blurx_reference_card(self) -> QFrame:
+            """Build interactive per-channel reference values table directly inside BlurX UI."""
+            ref_card = QFrame()
+            ref_card.setObjectName("GlassCard")
+            ref_card.setMaximumWidth(522)
+            rlay = QVBoxLayout(ref_card)
+            rlay.setContentsMargins(10, 8, 10, 8)
+            rlay.setSpacing(5)
+
+            hdr_row = QHBoxLayout()
+            t_lbl = QLabel("✦ 全通道反卷积参考设定值 (窄带 Ha/OIII/SII + 宽带 L/R/G/B/RGB)")
+            t_lbl.setObjectName("SectionTitle")
+            toggle_btn = QPushButton("收起 ▴")
+            toggle_btn.setFixedWidth(64)
+            toggle_btn.setStyleSheet("padding: 2px 6px; font-size: 11px;")
+            hdr_row.addWidget(t_lbl, 1)
+            hdr_row.addWidget(toggle_btn)
+            rlay.addLayout(hdr_row)
+
+            table_body = QWidget()
+            grid = QGridLayout(table_body)
+            grid.setContentsMargins(0, 2, 0, 0)
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(3)
+
+            col_headers = ["通道 / 类型", "Stars", "Halos", "Nonstel", "策略要点", "套用"]
+            for ci, ch_txt in enumerate(col_headers):
+                hl = QLabel(ch_txt)
+                hl.setObjectName("MetricKey")
+                hl.setStyleSheet("font-weight: 700;")
+                grid.addWidget(hl, 0, ci)
+
+            guide_rows = getattr(mod_bxt, "CHANNEL_REFERENCE_GUIDE", [])
+            for ri, (band_key, ch_label, v_star, v_halo, v_neb, note_txt, preset_title) in enumerate(guide_rows, start=1):
+                fg, bg = filter_accent_colors(band_key, theme="obsidian")
+                pill = QLabel(f"● {ch_label}")
+                pill.setStyleSheet(
+                    f"background:{bg}; color:{fg}; border:1px solid {fg}; border-radius:4px; "
+                    f"padding:1px 5px; font-size:10px; font-weight:700;"
+                )
+                s_lbl = QLabel(v_star)
+                s_lbl.setObjectName("MetricVal")
+                s_lbl.setStyleSheet("font-size:11px;")
+                h_lbl = QLabel(v_halo)
+                h_lbl.setObjectName("MetricVal")
+                h_lbl.setStyleSheet("font-size:11px;")
+                n_lbl = QLabel(v_neb)
+                n_lbl.setObjectName("MetricVal")
+                n_lbl.setStyleSheet("font-size:11px;")
+                nt_lbl = QLabel(note_txt)
+                nt_lbl.setObjectName("StudioSub")
+                nt_lbl.setStyleSheet("font-size:10px;")
+
+                apply_b = QPushButton("载入")
+                apply_b.setFixedWidth(44)
+                apply_b.setCursor(Qt.CursorShape.PointingHandCursor)
+                apply_b.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 700;")
+                apply_b.clicked.connect(
+                    lambda _c=False, pt=preset_title: self.bxt_panel.preset_combo.setCurrentText(pt)
+                )
+
+                grid.addWidget(pill, ri, 0)
+                grid.addWidget(s_lbl, ri, 1)
+                grid.addWidget(h_lbl, ri, 2)
+                grid.addWidget(n_lbl, ri, 3)
+                grid.addWidget(nt_lbl, ri, 4)
+                grid.addWidget(apply_b, ri, 5)
+
+            rlay.addWidget(table_body)
+
+            def _toggle_ref() -> None:
+                vis = not table_body.isVisible()
+                table_body.setVisible(vis)
+                toggle_btn.setText("收起 ▴" if vis else "展开 ▾")
+
+            toggle_btn.clicked.connect(_toggle_ref)
+            return ref_card
+
         def _build_page_blurx(self) -> None:
             bxt_qt = mod_bxt.get_qt_Exports()
             self.bxt_panel = bxt_qt["BlurXConfigPanel"]()
             self.bxt_chips = PresetChipBar(
                 [
-                    ("Ha 尘埃锐化", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
-                    ("OIII 缩星消晕", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
-                    ("SII 弱光保护", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
-                    ("仅修彗差", "仅修正像差/彗差 (Correct Only)"),
-                    ("均衡默认", "默认窄带均衡 (Default Narrowband Balanced)"),
+                    ("Ha 尘埃(0.32)", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
+                    ("OIII 消晕(0.45)", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
+                    ("SII 护弱(0.20)", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
+                    ("L 明度(0.25)", "宽带 L 明度主力精修 (Luminance High-Detail)"),
+                    ("R 红通(0.20)", "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)"),
+                    ("G 绿基(0.20)", "宽带 G 绿通道星径基准 (Green 530nm Reference)"),
+                    ("B 蓝消边(0.28)", "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"),
+                    ("RGB 星系(0.20)", "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"),
+                    ("RGB 反射云(0.18)", "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)"),
+                    ("仅修圆/LRGB彩", "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)"),
                 ],
                 cols=3,
             )
@@ -1348,11 +1453,13 @@ def launch_nebula_glass_studio(
             self.bxt_panel.params_changed.connect(self._update_pipeline_cards)
             self.bxt_chips.sync_active_key(self.bxt_panel.preset_combo.currentText())
 
+            ref_card = self._build_blurx_reference_card()
             page = self._wrap_glass_page(
-                "✦ BlurXTerminator v4 — 空间可变 PSF 盲反卷积与星点修圆",
-                "逐网格拟合椭圆 Moffat 点扩散函数，一键修复视场边缘彗差/三叶像差/导星拖线并锐化博克球尘埃柱。",
+                "✦ BlurXTerminator v4 — 窄带 & 宽带 LRGB 空间可变 PSF 反卷积",
+                "逐网格拟合椭圆 Moffat PSF；窄带分波段消晕提锐，宽带 RGB 自动对齐三通道星径消除紫蓝边并保护恒星色温。",
                 self.bxt_chips,
                 self.bxt_panel,
+                extra_card=ref_card,
             )
             self.stack.addWidget(page)
 
@@ -1435,7 +1542,8 @@ def launch_nebula_glass_studio(
                     ("OIII 消晕全流程", "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"),
                     ("SII 弱光全流程", "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"),
                     ("SHO 合成全流程", "SHO / HOO 线性合成图一键精修流水线 (Composite Full)"),
-                    ("保星锐化+降噪", "保留星点仅锐化+降噪 (Keep Stars: BXT → NXT)"),
+                    ("RGB/L 星系保星", "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)"),
+                    ("RGB 反射/暗云", "宽带 RGB 反射/暗分子云全流程 (Broadband Nebula: BXT → SXT → NXT)"),
                 ],
                 cols=3,
             )
@@ -1568,8 +1676,12 @@ def launch_nebula_glass_studio(
                 self.hist_spark.set_histograms(None, None, theme=self.current_theme)
                 return
 
-            fg, bg = filter_accent_colors(ctx.filter_name, theme=self.current_theme)
-            self.lbl_filter_pill.setText(f"● {ctx.filter_name} ({ctx.wavelength_nm:.1f}nm)")
+            disp_band = getattr(ctx, "channel_band", ctx.filter_name) or ctx.filter_name
+            fg, bg = filter_accent_colors(disp_band, theme=self.current_theme)
+            if disp_band in ("RGB", "SHO", "HOO"):
+                self.lbl_filter_pill.setText(f"● {disp_band} ({ctx.channels}ch)")
+            else:
+                self.lbl_filter_pill.setText(f"● {disp_band} ({ctx.wavelength_nm:.1f}nm)")
             self.lbl_filter_pill.setStyleSheet(
                 f"background:{bg}; color:{fg}; border:1px solid {fg}; border-radius:6px; padding:3px 9px; font-weight:800;"
             )
@@ -1656,12 +1768,18 @@ def launch_nebula_glass_studio(
             self.btn_reset.setEnabled(False)
             self.cached_siril_stars = None
 
-            self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
+            self.fits_ctx = analyze_fits_context(
+                self.orig_pixels,
+                keywords=self.keywords,
+                filename_hint=self.filename,
+            )
             default_stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename)
             self.sxt_panel.set_default_stars_path_hint(default_stars_fp)
 
             if initial:
                 self._apply_recommended_workflow()
+                self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
+                self._update_pipeline_cards()
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
@@ -1687,10 +1805,16 @@ def launch_nebula_glass_studio(
             self.preview_active = False
             self.btn_reset.setEnabled(False)
             self.cached_siril_stars = None
-            self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(header))
+            self.fits_ctx = analyze_fits_context(
+                self.orig_pixels,
+                header_dict=dict(header),
+                filename_hint=fp,
+            )
             out_stars = str(Path(fp).parent / f"stars_{Path(fp).stem}.fit")
             self.sxt_panel.set_default_stars_path_hint(out_stars)
             self._apply_recommended_workflow()
+            self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
+            self._update_pipeline_cards()
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
@@ -1993,9 +2117,17 @@ def launch_nebula_glass_studio(
                 self.viewport_pixels = res_np.copy()
                 self.cached_siril_stars = None
                 if self.siril is not None:
-                    self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
+                    self.fits_ctx = analyze_fits_context(
+                        self.orig_pixels,
+                        keywords=self.keywords,
+                        filename_hint=self.filename,
+                    )
                 elif self.header_obj is not None:
-                    self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(self.header_obj))
+                    self.fits_ctx = analyze_fits_context(
+                        self.orig_pixels,
+                        header_dict=dict(self.header_obj),
+                        filename_hint=self.filename,
+                    )
 
                 self._pipeline_step_idx += 1
                 self._launch_next_stage()

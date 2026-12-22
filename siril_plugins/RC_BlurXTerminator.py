@@ -104,7 +104,7 @@ VERSION = "1.0.0"
 UNDO_LABEL = "RC BlurXTerminator NB"  # <= 70 bytes required by sirilpy
 
 # ---------------------------------------------------------------------------
-# Narrowband Presets Tailored for ZWO ASI294MM Pro
+# Narrowband (Ha/OIII/SII) & Broadband (L/R/G/B/RGB) Presets for ZWO ASI294MM Pro
 # ---------------------------------------------------------------------------
 BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
     "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)": {
@@ -116,6 +116,7 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
         "manual_psf_fwhm": 3.0,
         "sharpen_nonstellar": 0.90,
         "dark_ringing_guard": True,
+        "rgb_align_psf": True,
     },
     "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)": {
         "aliases": ("oiii", "oiii_halo", "halo"),
@@ -126,6 +127,7 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
         "manual_psf_fwhm": 3.4,
         "sharpen_nonstellar": 0.65,
         "dark_ringing_guard": True,
+        "rgb_align_psf": True,
     },
     "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)": {
         "aliases": ("sii", "sii_safe", "low_snr"),
@@ -136,9 +138,76 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
         "manual_psf_fwhm": 3.3,
         "sharpen_nonstellar": 0.55,
         "dark_ringing_guard": True,
+        "rgb_align_psf": True,
     },
-    "仅修正像差/彗差 (Correct Only)": {
-        "aliases": ("correct_only", "correct", "coma"),
+    "宽带 L 明度主力精修 (Luminance High-Detail)": {
+        "aliases": ("l", "lum", "luminance"),
+        "correct_only": False,
+        "sharpen_stars": 0.25,
+        "adjust_halos": 0.00,
+        "auto_psf": True,
+        "manual_psf_fwhm": 2.9,
+        "sharpen_nonstellar": 0.75,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
+    "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)": {
+        "aliases": ("r", "red"),
+        "correct_only": False,
+        "sharpen_stars": 0.20,
+        "adjust_halos": 0.00,
+        "auto_psf": True,
+        "manual_psf_fwhm": 3.0,
+        "sharpen_nonstellar": 0.65,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
+    "宽带 G 绿通道星径基准 (Green 530nm Reference)": {
+        "aliases": ("g", "green"),
+        "correct_only": False,
+        "sharpen_stars": 0.20,
+        "adjust_halos": 0.00,
+        "auto_psf": True,
+        "manual_psf_fwhm": 2.8,
+        "sharpen_nonstellar": 0.60,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
+    "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)": {
+        "aliases": ("b", "blue"),
+        "correct_only": False,
+        "sharpen_stars": 0.28,
+        "adjust_halos": -0.10,
+        "auto_psf": True,
+        "manual_psf_fwhm": 3.4,
+        "sharpen_nonstellar": 0.45,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
+    "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)": {
+        "aliases": ("rgb", "rgb_galaxy", "galaxy"),
+        "correct_only": False,
+        "sharpen_stars": 0.20,
+        "adjust_halos": -0.05,
+        "auto_psf": True,
+        "manual_psf_fwhm": 3.0,
+        "sharpen_nonstellar": 0.68,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
+    "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)": {
+        "aliases": ("reflection", "ifn", "rgb_nebula"),
+        "correct_only": False,
+        "sharpen_stars": 0.18,
+        "adjust_halos": 0.00,
+        "auto_psf": True,
+        "manual_psf_fwhm": 3.1,
+        "sharpen_nonstellar": 0.48,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
+    "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)": {
+        "aliases": ("correct_only", "correct", "coma", "lrgb_color"),
         "correct_only": True,
         "sharpen_stars": 0.00,
         "adjust_halos": 0.00,
@@ -146,6 +215,7 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
         "manual_psf_fwhm": 3.2,
         "sharpen_nonstellar": 0.00,
         "dark_ringing_guard": True,
+        "rgb_align_psf": True,
     },
     "默认窄带均衡 (Default Narrowband Balanced)": {
         "aliases": ("default", "balanced", "sho", "hoo"),
@@ -156,8 +226,23 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
         "manual_psf_fwhm": 3.2,
         "sharpen_nonstellar": 0.75,
         "dark_ringing_guard": True,
+        "rgb_align_psf": True,
     },
 }
+
+# Reference parameter matrix displayed directly inside the operating UI
+CHANNEL_REFERENCE_GUIDE = [
+    ("Ha", "Ha (656nm)", "0.32", "-0.05", "0.90", "高信噪强拉尘埃柱+暗环保护", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
+    ("OIII", "OIII (501nm)", "0.45", "-0.35", "0.65", "强缩肥星+压干涉滤镜反射晕", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
+    ("SII", "SII (672nm)", "0.20", " 0.00", "0.55", "低QE弱信噪保护防底噪蠕虫", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
+    ("L", "L 明度宽带", "0.25", " 0.00", "0.75", "LRGB 空间分辨率主力细节层", "宽带 L 明度主力精修 (Luminance High-Detail)"),
+    ("R", "R 红 (640nm)", "0.20", " 0.00", "0.65", "视宁度稳，拉出星系暗红尘埃", "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)"),
+    ("G", "G 绿 (532nm)", "0.20", " 0.00", "0.60", "望远镜消色差星径基准通道", "宽带 G 绿通道星径基准 (Green 530nm Reference)"),
+    ("B", "B 蓝 (450nm)", "0.28", "-0.10", "0.45", "多收星径消蓝边+压光害底噪", "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"),
+    ("RGB", "RGB 合成星系", "0.20", "-0.05", "0.68", "三通道星径对齐消色边+保星色", "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"),
+    ("RGB", "RGB 反射/暗云", "0.18", " 0.00", "0.48", "平滑散射尘埃防颗粒感+护星色", "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)"),
+    ("RGB", "LRGB 彩通修圆", "仅修圆", " 0.00", "0.00", "Correct Only 消色边且零色噪", "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)"),
+]
 
 CUSTOM_PRESET_LABEL = "自定义参数 (Custom Parameters)"
 
@@ -178,13 +263,27 @@ def resolve_blurx_preset(name: str) -> Optional[Tuple[str, Dict[str, Any]]]:
 
 
 def recommend_blurx_preset_for_context(ctx: Any) -> str:
+    band = str(getattr(ctx, "channel_band", getattr(ctx, "filter_name", "Broadband"))).upper()
     flt = str(getattr(ctx, "filter_name", "Broadband")).upper()
-    if flt == "HA":
+    key = band if band != "BROADBAND" else flt
+    if key == "HA":
         return "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"
-    if flt == "OIII":
+    if key == "OIII":
         return "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"
-    if flt == "SII":
+    if key == "SII":
         return "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"
+    if key == "L":
+        return "宽带 L 明度主力精修 (Luminance High-Detail)"
+    if key == "R":
+        return "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)"
+    if key == "G":
+        return "宽带 G 绿通道星径基准 (Green 530nm Reference)"
+    if key == "B":
+        return "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"
+    if key == "RGB":
+        return "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"
+    if int(getattr(ctx, "channels", 1)) == 3 and flt == "BROADBAND":
+        return "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"
     return "默认窄带均衡 (Default Narrowband Balanced)"
 
 
@@ -865,6 +964,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="dark_ringing_guard",
         action="store_false",
     )
+    p.add_argument(
+        "--rgb-align-psf",
+        "--rgb_align_psf",
+        dest="rgb_align_psf",
+        action="store_true",
+        default=None,
+        help="Align 3-channel RGB target star FWHM to sharpest channel to eliminate blue/purple fringes",
+    )
+    p.add_argument(
+        "--no-rgb-align-psf",
+        "--no_rgb_align_psf",
+        dest="rgb_align_psf",
+        action="store_false",
+    )
     p.add_argument("--tile-size", "--tile_size", dest="tile_size", type=int, default=None)
     p.add_argument("--overlap", type=int, default=None)
     p.add_argument("--use-gpu", "--use_gpu", dest="use_gpu", action="store_true", default=None)
@@ -901,6 +1014,8 @@ def params_from_cli_args(args: argparse.Namespace) -> "BlurXParams":
         params.sharpen_nonstellar = float(np.clip(args.sharpen_nonstellar, 0.0, 1.0))
     if args.dark_ringing_guard is not None:
         params.dark_ringing_guard = bool(args.dark_ringing_guard)
+    if args.rgb_align_psf is not None:
+        params.rgb_align_psf = bool(args.rgb_align_psf)
     if args.tile_size is not None:
         params.tile_size = max(128, int(args.tile_size))
     if args.overlap is not None:
@@ -1267,6 +1382,15 @@ def get_qt_Exports() -> Dict[str, Any]:
             psf_row.addWidget(self.chk_dark_ringing)
             n_lay.addLayout(psf_row)
 
+            self.chk_rgb_align = QCheckBox(
+                "宽带 RGB 三通道星径自动对齐消色边 (以最锐通道 FWHM 统一收紧消除蓝紫星边)"
+            )
+            self.chk_rgb_align.setChecked(True)
+            self.chk_rgb_align.setToolTip(
+                "处理 3 通道宽带 RGB 图像时，逐通道独立测量椭圆 PSF，并统一收敛到最锐通道（通常为 G）的目标星径，自动消除 B/R 色散紫边且完好保留恒星黑体色彩"
+            )
+            n_lay.addWidget(self.chk_rgb_align)
+
             self.row_manual_fwhm = FloatSliderRow(
                 "手动 PSF 直径 / Manual FWHM (px):",
                 1.00,
@@ -1323,6 +1447,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 self.row_manual_fwhm.value_changed,
                 self.row_sharpen_nonstellar.value_changed,
                 self.chk_dark_ringing.toggled,
+                self.chk_rgb_align.toggled,
                 self.chk_use_gpu.toggled,
                 self.tile_combo.currentTextChanged,
                 self.overlap_combo.currentTextChanged,
@@ -1344,6 +1469,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 self.row_manual_fwhm.set_value(float(cfg["manual_psf_fwhm"]))
                 self.row_sharpen_nonstellar.set_value(float(cfg["sharpen_nonstellar"]))
                 self.chk_dark_ringing.setChecked(bool(cfg["dark_ringing_guard"]))
+                self.chk_rgb_align.setChecked(bool(cfg.get("rgb_align_psf", True)))
                 self._sync_enabled_states()
             finally:
                 self._applying_preset = False
@@ -1384,6 +1510,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 manual_psf_fwhm=self.row_manual_fwhm.value(),
                 sharpen_nonstellar=self.row_sharpen_nonstellar.value(),
                 dark_ringing_guard=self.chk_dark_ringing.isChecked(),
+                rgb_align_psf=self.chk_rgb_align.isChecked(),
                 tile_size=int(self.tile_combo.currentText()),
                 overlap=int(self.overlap_combo.currentText()),
                 use_gpu=self.chk_use_gpu.isChecked(),

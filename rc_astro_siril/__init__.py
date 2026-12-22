@@ -27,11 +27,13 @@ from .psf_estimator import (
     render_elliptical_moffat_kernel,
 )
 from .sensor_physics import (
+    CHANNEL_WAVELENGTHS_NM,
     FILTER_CODES,
     FILTER_WAVELENGTHS_NM,
     FITSContext,
     analyze_fits_context,
     clean_rts_warm_pixels,
+    detect_specific_channel,
     estimate_asi294mm_read_noise,
     estimate_local_noise_map,
     get_imx492_qe,
@@ -43,11 +45,13 @@ from .sensor_physics import (
 __version__ = "4.0.0"
 
 __all__ = [
+    "CHANNEL_WAVELENGTHS_NM",
     "FILTER_CODES",
     "FILTER_WAVELENGTHS_NM",
     "FITSContext",
     "analyze_fits_context",
     "clean_rts_warm_pixels",
+    "detect_specific_channel",
     "estimate_asi294mm_read_noise",
     "estimate_local_noise_map",
     "get_imx492_qe",

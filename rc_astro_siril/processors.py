@@ -230,7 +230,7 @@ def get_device_info(use_gpu: bool = True) -> dict:
 
 @dataclass
 class BlurXParams:
-    """User & CLI configuration parameters for Narrowband BlurXTerminator."""
+    """User & CLI configuration parameters for Narrowband & Broadband LRGB BlurXTerminator."""
 
     correct_only: bool = False
     sharpen_stars: float = 0.25         # 0.00 .. 0.70
@@ -239,6 +239,7 @@ class BlurXParams:
     manual_psf_fwhm: float = 3.2        # 1.0 .. 10.0 px
     sharpen_nonstellar: float = 0.75    # 0.00 .. 1.00
     dark_ringing_guard: bool = True
+    rgb_align_psf: bool = True          # Align R/G/B target star FWHM to sharpest channel to remove color fringes
     tile_size: int = 512
     overlap: int = 96
     use_gpu: bool = True
@@ -723,11 +724,31 @@ def run_blurx(
     halo_adj_val = float(np.clip(params.adjust_halos, -0.50, 0.50))
     manual_fwhm = None if params.auto_psf else float(np.clip(params.manual_psf_fwhm, 1.0, 10.0))
 
-    # For Broadband RGB 3-channel images, estimate shared luminance PSF unless narrowband SHO/HOO
+    # Per-channel PSF estimation captures wavelength-specific OIII bloat vs tight Ha
+    # as well as Broadband RGB chromatic focus shift & atmospheric dispersion
     is_nb_composite = c_count == 3 and fits_ctx.filter_name in ("SHO", "HOO")
     shared_psf: Optional[PSFField] = None
     if c_count == 3 and not is_nb_composite and not params.auto_psf:
         shared_psf = estimate_psf_field(chw_f32, siril_stars=siril_stars, manual_psf_fwhm=manual_fwhm)
+
+    psfs: list[PSFField] = []
+    for c in range(c_count):
+        if shared_psf is not None:
+            psfs.append(shared_psf)
+        else:
+            use_stars = siril_stars if (c_count == 1 or c == 1) else None
+            psfs.append(estimate_psf_field(chw_f32[c], siril_stars=use_stars, manual_psf_fwhm=manual_fwhm))
+
+    # Polychromatic RGB Star-FWHM Alignment: converge R, G, and bloated B stars to a
+    # common sharpest reference diameter so blue/purple chromatic fringes vanish while
+    # preserving true Planckian B-V star colors!
+    do_rgb_psf_align = bool(c_count == 3 and not is_nb_composite and params.rgb_align_psf)
+    rgb_common_minor: Optional[np.ndarray] = None
+    if do_rgb_psf_align:
+        rgb_common_minor = np.minimum(
+            np.minimum(psfs[0].fwhm_minor, psfs[1].fwhm_minor),
+            psfs[2].fwhm_minor,
+        ).astype(np.float32)
 
     out_chw = np.empty_like(chw_f32, dtype=np.float32)
     psf_summaries = []
@@ -737,19 +758,14 @@ def run_blurx(
             raise InterruptedError("BlurX processing cancelled by user.")
 
         plane = chw_f32[c]
-        # Per-channel PSF estimation captures wavelength-specific OIII bloat vs tight Ha
-        # as well as RGB chromatic focus shift
-        if shared_psf is not None:
-            psf = shared_psf
-        else:
-            use_stars = siril_stars if (c_count == 1 or c == 1) else None
-            psf = estimate_psf_field(plane, siril_stars=use_stars, manual_psf_fwhm=manual_fwhm)
+        psf = psfs[c]
+        ref_minor = rgb_common_minor if rgb_common_minor is not None else psf.fwhm_minor
 
         if params.correct_only:
-            target_fwhm = psf.fwhm_minor.copy()
+            target_fwhm = ref_minor.copy()
         else:
             target_fwhm = np.clip(
-                psf.fwhm_minor * (1.0 - 0.72 * sharpen_stars),
+                ref_minor * (1.0 - 0.72 * sharpen_stars),
                 1.05,
                 12.0,
             ).astype(np.float32)
@@ -853,6 +869,7 @@ def run_blurx(
         "weights_path": runner_meta["weights_path"],
         "device": runner_meta["device"],
         "median_fwhm_before": float(np.mean([s["median_fwhm"] for s in psf_summaries])),
+        "rgb_psf_aligned": do_rgb_psf_align,
         "median_ellipticity_before": float(np.mean([s["median_ellipticity"] for s in psf_summaries])),
         "target_fwhm_median": float(np.mean([s["target_fwhm_median"] for s in psf_summaries])),
         "num_stars": int(max(s["num_stars"] for s in psf_summaries)),
