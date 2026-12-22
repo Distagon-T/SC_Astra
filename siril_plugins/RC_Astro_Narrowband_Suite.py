@@ -121,8 +121,26 @@ UNDO_NXT_SUITE = "RC Suite 3: NoiseXTerminator NB"  # <= 70 bytes
 # 1-Click Narrowband Pipeline Workflow Presets (ZWO ASI294MM Pro)
 # ---------------------------------------------------------------------------
 SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
+    "通用全场景均衡流水线 (Universal Balanced: BXT → NXT 保星)": {
+        "aliases": ("universal", "default", "general", "balanced"),
+        "run_bxt": True,
+        "run_sxt": False,
+        "run_nxt": True,
+        "bxt_preset": "通用均衡默认 (Universal Balanced — 窄带/宽带通用)",
+        "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
+        "nxt_preset": "轻柔细节优先 (Gentle Detail First)",
+    },
+    "通用全场景去星流水线 (Universal Starless: BXT → SXT → NXT)": {
+        "aliases": ("universal_starless", "starless_full"),
+        "run_bxt": True,
+        "run_sxt": True,
+        "run_nxt": True,
+        "bxt_preset": "通用均衡默认 (Universal Balanced — 窄带/宽带通用)",
+        "sxt_preset": "线性窄带无损去星 (Linear Narrowband + Save Stars)",
+        "nxt_preset": "ASI294MM Gain120 Ha 标准降噪",
+    },
     "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)": {
-        "aliases": ("default", "ha", "linear_full", "gold"),
+        "aliases": ("ha", "linear_full", "gold"),
         "run_bxt": True,
         "run_sxt": True,
         "run_nxt": True,
@@ -206,7 +224,9 @@ def recommend_suite_workflow_for_context(ctx: Any) -> str:
         return "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"
     if flt == "SII" or band == "SII":
         return "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"
-    return "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"
+    if flt == "HA" or band == "HA":
+        return "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"
+    return "通用全场景均衡流水线 (Universal Balanced: BXT → NXT 保星)"
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +239,50 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--input", "-i", type=str, default=None, help="Standalone input FITS path")
     p.add_argument("--output", "-o", type=str, default=None, help="Standalone final output FITS path")
+    p.add_argument(
+        "--batch-dir",
+        "--batch_dir",
+        dest="batch_dir",
+        type=str,
+        default=None,
+        help="Batch mode: input directory (or glob) of .fit/.fits/.fts files",
+    )
+    p.add_argument(
+        "--output-dir",
+        "--output_dir",
+        dest="output_dir",
+        type=str,
+        default=None,
+        help="Batch mode: output directory (defaults to <batch-dir>/sc_astra_out)",
+    )
+    p.add_argument(
+        "--by-suffix",
+        "--by_suffix",
+        dest="by_suffix",
+        action="store_true",
+        default=True,
+        help="Batch mode (default): auto-match channel strategy by trailing file suffix (*_Ha, *_OIII, *_L, *_R, *_G, *_B) with Universal fallback",
+    )
+    p.add_argument(
+        "--uniform",
+        dest="by_suffix",
+        action="store_false",
+        help="Batch mode: apply identical Universal/selected parameters to every file instead of suffix routing",
+    )
+    p.add_argument(
+        "--suffix-map",
+        "--suffix_map",
+        dest="suffix_map",
+        type=str,
+        default=None,
+        help="Batch mode optional custom suffix mapping, e.g. '_h=Ha,_o=OIII,_s=SII'",
+    )
+    p.add_argument(
+        "--ext",
+        type=str,
+        default=".fit,.fits,.fts",
+        help="Batch mode comma-separated FITS file extensions (default: .fit,.fits,.fts)",
+    )
     p.add_argument(
         "--stars-output",
         "--stars_output",
@@ -359,6 +423,8 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
     keys = (
         "input",
         "output",
+        "batch_dir",
+        "output_dir",
         "stars_output",
         "preset",
         "steps",
@@ -383,8 +449,57 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
     )
 
 
+def run_batch_cli(args: argparse.Namespace) -> int:
+    _require_rc_backend()
+    from rc_astro_siril.batch_runner import (
+        build_batch_plan,
+        discover_batch_fits_files,
+        execute_batch_jobs,
+    )
+
+    exts = [e.strip() for e in str(args.ext or ".fit,.fits,.fts").split(",") if e.strip()]
+    src = args.batch_dir
+    files = discover_batch_fits_files([src], extensions=exts)
+    if not files:
+        print(f"[SC_Astra Batch] 未在 '{src}' 中找到匹配的 FITS 文件 ({exts}).", file=sys.stderr)
+        return 1
+
+    base_dir = Path(src) if Path(src).is_dir() else files[0].parent
+    out_dir = Path(args.output_dir) if args.output_dir else (base_dir / "sc_astra_out")
+
+    stages, u_bxt, u_sxt, u_nxt = build_pipeline_config_from_args(args, ctx=None)
+    use_gpu = True if args.use_gpu is None else bool(args.use_gpu)
+
+    jobs = build_batch_plan(
+        files=files,
+        output_dir=out_dir,
+        stages=stages,
+        route_by_suffix=bool(args.by_suffix),
+        custom_suffix_spec=args.suffix_map,
+        uniform_bxt=u_bxt,
+        uniform_sxt=u_sxt,
+        uniform_nxt=u_nxt,
+        use_gpu=use_gpu,
+    )
+
+    mode_str = "按文件后缀匹配通道 + 通用均衡兜底" if args.by_suffix else "统一参数模式"
+    print(f"[SC_Astra Batch] 共扫描到 {len(jobs)} 个文件 | 模式: {mode_str} | 阶段: {' -> '.join(stages).upper()}")
+    for idx, jb in enumerate(jobs, start=1):
+        print(f"  [{idx:02d}] {jb.input_path.name:<32} 后缀={jb.matched_suffix:<10} -> 策略={jb.channel_key:<10} -> {jb.output_path.name}")
+
+    t0 = time.perf_counter()
+    results = execute_batch_jobs(
+        jobs,
+        progress_cb=lambda j_i, tot, msg, frac: print(f"  ({int(frac*100):3d}%) {msg}"),
+    )
+    print(f"[SC_Astra Batch] 全部完成: {len(results)}/{len(jobs)} 个文件 ({time.perf_counter() - t0:.2f}s) -> {out_dir}")
+    return 0
+
+
 def run_standalone_cli(args: argparse.Namespace) -> int:
     _require_rc_backend()
+    if getattr(args, "batch_dir", None):
+        return run_batch_cli(args)
     if not args.input or not args.output:
         print(
             "Error: Standalone Pipeline CLI requires both --input <in.fit> and --output <out.fit>.",
@@ -1403,13 +1518,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.gui and not has_pipe:
         return launch_siril_gui(None, standalone_fits_path=args.input)
 
-    if (args.input or args.output) or not has_pipe:
-        if not args.input and not args.output:
+    if (args.input or args.output or args.batch_dir) or not has_pipe:
+        if not args.input and not args.output and not args.batch_dir:
             parser.print_help()
             print(
-                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> RC_Astro_Narrowband_Suite] 中点击即可启动 NebulaGlass AI Studio 旗舰界面；\n"
+                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> RC_Astro_Narrowband_Suite] 中点击即可启动 SC_Astra Studio 旗舰界面；\n"
                 "桌面独立启动 GUI: python RC_Astro_Narrowband_Suite.py --gui [--input <in.fit>]\n"
-                "独立命令行流水线: python RC_Astro_Narrowband_Suite.py --input <in.fit> --output <out.fit> [--stars-output <stars.fit>]"
+                "单文件命令行处理: python RC_Astro_Narrowband_Suite.py --input <in.fit> --output <out.fit>\n"
+                "按文件后缀批量处理: python RC_Astro_Narrowband_Suite.py --batch-dir <dir> [--output-dir <out_dir>] [--by-suffix | --uniform]"
             )
             return 0
         return run_standalone_cli(args)

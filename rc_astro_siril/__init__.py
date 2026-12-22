@@ -28,6 +28,7 @@ from .psf_estimator import (
 )
 from .sensor_physics import (
     CHANNEL_WAVELENGTHS_NM,
+    DEFAULT_BATCH_SUFFIX_MAP,
     FILTER_CODES,
     FILTER_WAVELENGTHS_NM,
     FITSContext,
@@ -38,7 +39,9 @@ from .sensor_physics import (
     estimate_local_noise_map,
     get_imx492_qe,
     load_imx492_qe_curve,
+    match_channel_by_filename_suffix,
     normalize_filter_name,
+    parse_custom_suffix_map,
     simulate_asi294mm_stack,
 )
 

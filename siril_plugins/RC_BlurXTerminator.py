@@ -107,6 +107,17 @@ UNDO_LABEL = "RC BlurXTerminator NB"  # <= 70 bytes required by sirilpy
 # Narrowband (Ha/OIII/SII) & Broadband (L/R/G/B/RGB) Presets for ZWO ASI294MM Pro
 # ---------------------------------------------------------------------------
 BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
+    "通用均衡默认 (Universal Balanced — 窄带/宽带通用)": {
+        "aliases": ("universal", "default", "balanced", "general"),
+        "correct_only": False,
+        "sharpen_stars": 0.22,
+        "adjust_halos": 0.00,
+        "auto_psf": True,
+        "manual_psf_fwhm": 3.1,
+        "sharpen_nonstellar": 0.65,
+        "dark_ringing_guard": True,
+        "rgb_align_psf": True,
+    },
     "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)": {
         "aliases": ("ha", "ha_crisp", "pillars"),
         "correct_only": False,
@@ -218,7 +229,7 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
         "rgb_align_psf": True,
     },
     "默认窄带均衡 (Default Narrowband Balanced)": {
-        "aliases": ("default", "balanced", "sho", "hoo"),
+        "aliases": ("nb_balanced", "sho", "hoo"),
         "correct_only": False,
         "sharpen_stars": 0.25,
         "adjust_halos": 0.00,
@@ -232,6 +243,7 @@ BLURX_PRESETS: Dict[str, Dict[str, Any]] = {
 
 # Reference parameter matrix displayed directly inside the operating UI
 CHANNEL_REFERENCE_GUIDE = [
+    ("Universal", "通用均衡默认", "0.22", " 0.00", "0.65", "单图通用安全基线 (窄/宽带皆宜)", "通用均衡默认 (Universal Balanced — 窄带/宽带通用)"),
     ("Ha", "Ha (656nm)", "0.32", "-0.05", "0.90", "高信噪强拉尘埃柱+暗环保护", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
     ("OIII", "OIII (501nm)", "0.45", "-0.35", "0.65", "强缩肥星+压干涉滤镜反射晕", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
     ("SII", "SII (672nm)", "0.20", " 0.00", "0.55", "低QE弱信噪保护防底噪蠕虫", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
@@ -282,9 +294,7 @@ def recommend_blurx_preset_for_context(ctx: Any) -> str:
         return "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"
     if key == "RGB":
         return "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"
-    if int(getattr(ctx, "channels", 1)) == 3 and flt == "BROADBAND":
-        return "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"
-    return "默认窄带均衡 (Default Narrowband Balanced)"
+    return "通用均衡默认 (Universal Balanced — 窄带/宽带通用)"
 
 
 # ---------------------------------------------------------------------------
@@ -1325,7 +1335,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             for title in BLURX_PRESETS:
                 self.preset_combo.addItem(title)
             self.preset_combo.addItem(CUSTOM_PRESET_LABEL)
-            self.preset_combo.setCurrentText("默认窄带均衡 (Default Narrowband Balanced)")
+            self.preset_combo.setCurrentText("通用均衡默认 (Universal Balanced — 窄带/宽带通用)")
 
             self.auto_preset_btn = QPushButton("✨ 按滤镜推荐 (Auto Match)")
             self.auto_preset_btn.setToolTip("根据当前 FITS 窄带滤镜通道 (Ha / OIII / SII) 自动载入最佳反卷积参数")
@@ -1350,9 +1360,9 @@ def get_qt_Exports() -> Dict[str, Any]:
                 "星点锐化收紧 / Sharpen Stars:",
                 0.00,
                 0.70,
-                0.25,
+                0.22,
                 step=0.01,
-                tooltip="控制恒星半高全宽 (FWHM) 收紧程度 (0.00=不缩星, 0.25=自然收紧, 0.45+=强力窄带缩星)",
+                tooltip="控制恒星半高全宽 (FWHM) 收紧程度 (0.00=不缩星, 0.22=通用均衡, 0.45+=强力窄带缩星)",
             )
             s_lay.addWidget(self.row_sharpen_stars)
 
@@ -1406,9 +1416,9 @@ def get_qt_Exports() -> Dict[str, Any]:
                 "星云结构锐化 / Sharpen Nonstellar:",
                 0.00,
                 1.00,
-                0.75,
+                0.65,
                 step=0.01,
-                tooltip="恢复 Ha 象鼻尘埃柱、电离锋面、OIII 激波丝与博克球状体的精细反卷积细节",
+                tooltip="恢复深空星云/星系结构细节 (0.65=通用均衡, 0.90=Ha强对比尘埃柱, 0.45=弱光/反射云保护)",
             )
             n_lay.addWidget(self.row_sharpen_nonstellar)
             root.addWidget(neb_box)

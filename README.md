@@ -253,7 +253,16 @@ bash install_mac_m_series.sh
    ```bash
    python siril_plugins/RC_Astro_Narrowband_Suite.py --gui --input your_narrowband_stack.fit
    ```
-3. **Siril `.ssf` 批处理脚本 & 命令行 CLI**：
+3. **批量后缀路由模式（GUI `▤ 批量处理` 标签页 & `--batch-dir` 命令行）**：
+   - 单图交互始终以 **`通用均衡默认 (Universal Balanced: Stars=0.22, Halos=0.00, Nonstellar=0.65)`** 为通用基线，绝不擅自根据单文件名猜测覆盖用户设定；
+   - 批量模式下专门支持**按文件尾部后缀**（`*_Ha` / `*_OIII` / `*_SII` / `*_L` / `*_R` / `*_G` / `*_B` / `*_RGB` / `*_SHO` / `*_HOO`，兼容 `.fit / .fits / .fts`）自动分发对应通道参数，保护目标编号前缀（如 `B33`、`L1551`、`M31`），未匹配后缀的文件自动回退至**通用均衡默认**（GUI 队列表亦支持逐文件下拉修改）：
+   ```bash
+   # 按文件后缀智能路由整目录 FITS（未匹配后缀自动走通用均衡默认）：
+   python siril_plugins/RC_Astro_Narrowband_Suite.py --batch-dir ./masters --output-dir ./processed --by-suffix
+   # 或整目录所有文件统一使用通用参数（不区分后缀）：
+   python siril_plugins/RC_Astro_Narrowband_Suite.py --batch-dir ./masters --output-dir ./processed --uniform
+   ```
+4. **Siril `.ssf` 批处理脚本 & 单文件 CLI**：
    ```siril
    requires 1.4.0
    load Ha_stacked.fit

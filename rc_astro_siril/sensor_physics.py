@@ -250,55 +250,161 @@ def normalize_filter_name(raw_filter: Optional[str], channels: int = 1) -> str:
 
 def detect_specific_channel(
     raw_filter: Optional[str] = None,
-    filename: Optional[str] = None,
     channels: int = 1,
 ) -> str:
     """
-    Identify specific narrowband OR broadband optical band (`Ha`, `OIII`, `SII`, `SHO`, `HOO`,
-    `L`, `R`, `G`, `B`, `RGB`, `Broadband`) from FITS `FILTER` header with intelligent fallback
-    to filename stem tokens (e.g. `Ha_DBE.fit`, `B_stack.fit`, `L_master.fit`, `RGB_SPCC.fit`).
+    Identify specific optical band (`Ha`, `OIII`, `SII`, `SHO`, `HOO`, `L`, `R`, `G`, `B`,
+    `RGB`, `Universal`) strictly from explicit FITS `FILTER` header tokens (never guessing
+    from single-file names so single-file mode stays universal and predictable).
     """
     nb = normalize_filter_name(raw_filter, channels=channels)
     if nb != "Broadband":
         return nb
 
-    def _match_broadband_token(tok_upper: str) -> Optional[str]:
-        if tok_upper in ("RGB", "LRGB", "OSC", "COLOR"):
-            return "RGB"
-        if tok_upper in ("L", "LUM", "LUMINANCE", "CLEAR", "IRCUT", "UVIR", "CLS"):
-            return "L"
-        if tok_upper in ("R", "RED"):
-            return "R"
-        if tok_upper in ("G", "GREEN", "GRN"):
-            return "G"
-        if tok_upper in ("B", "BLUE", "BLU"):
-            return "B"
-        return None
-
     if raw_filter and str(raw_filter).strip():
         rf_clean = re.sub(r"[^A-Za-z0-9]+", " ", str(raw_filter).strip()).upper().split()
         for t in rf_clean:
-            hit = _match_broadband_token(t)
-            if hit:
-                return "RGB" if (channels == 3 and hit in ("L", "R", "G", "B")) else hit
+            if t in ("RGB", "LRGB", "OSC", "COLOR"):
+                return "RGB"
+            if t in ("L", "LUM", "LUMINANCE", "CLEAR", "IRCUT", "UVIR", "CLS"):
+                return "RGB" if channels == 3 else "L"
+            if t in ("R", "RED"):
+                return "RGB" if channels == 3 else "R"
+            if t in ("G", "GREEN", "GRN"):
+                return "RGB" if channels == 3 else "G"
+            if t in ("B", "BLUE", "BLU"):
+                return "RGB" if channels == 3 else "B"
 
-    if filename and str(filename).strip():
-        stem = Path(str(filename).strip()).stem
-        while stem.lower().endswith((".fit", ".fits", ".fts")):
+    return "Universal"
+
+
+# Neutral trailing post-processing tags allowed AFTER an explicit `_[channel]` suffix in batch mode
+_NEUTRAL_BATCH_TAILS = frozenset(
+    {
+        "DBE",
+        "BGE",
+        "STACK",
+        "STACKED",
+        "MASTER",
+        "LINEAR",
+        "CROP",
+        "CROPPED",
+        "ALIGNED",
+        "REG",
+        "REGISTERED",
+        "CAL",
+        "CALIBRATED",
+    }
+)
+
+DEFAULT_BATCH_SUFFIX_MAP: dict[str, str] = {
+    "HA": "Ha",
+    "HALPHA": "Ha",
+    "656": "Ha",
+    "656NM": "Ha",
+    "OIII": "OIII",
+    "O3": "OIII",
+    "501": "OIII",
+    "501NM": "OIII",
+    "SII": "SII",
+    "S2": "SII",
+    "672": "SII",
+    "672NM": "SII",
+    "SHO": "SHO",
+    "HOO": "HOO",
+    "L": "L",
+    "LUM": "L",
+    "LUMINANCE": "L",
+    "R": "R",
+    "RED": "R",
+    "G": "G",
+    "GREEN": "G",
+    "B": "B",
+    "BLUE": "B",
+    "RGB": "RGB",
+}
+
+
+def parse_custom_suffix_map(spec: Optional[str]) -> dict[str, str]:
+    """
+    Parse user suffix rules like `'_h=Ha, _o=OIII, _s=SII, _clr=L'` into `{TOKEN_UPPER: Channel}`.
+    """
+    out: dict[str, str] = {}
+    if not spec or not spec.strip():
+        return out
+    canonical = {
+        "UNIVERSAL": "Universal",
+        "DEFAULT": "Universal",
+        "HA": "Ha",
+        "OIII": "OIII",
+        "SII": "SII",
+        "SHO": "SHO",
+        "HOO": "HOO",
+        "L": "L",
+        "R": "R",
+        "G": "G",
+        "B": "B",
+        "RGB": "RGB",
+    }
+    for item in re.split(r"[,;]+", spec.strip()):
+        if "=" not in item:
+            continue
+        k_raw, v_raw = item.split("=", 1)
+        k = k_raw.strip().lstrip("_-.").upper()
+        v = canonical.get(v_raw.strip().upper())
+        if k and v:
+            out[k] = v
+    return out
+
+
+def match_channel_by_filename_suffix(
+    filepath: str,
+    custom_suffix_map: Optional[dict[str, str]] = None,
+) -> Tuple[str, str]:
+    """
+    Batch-mode trailing suffix router:
+      - Inspects ONLY explicit trailing suffix tokens after `_`, `-`, or `.` (never the target
+        prefix at index 0, so catalog names like `B33.fit`, `L1551.fit`, `M31.fit` stay `Universal`!).
+      - Example matches:
+          `M16_Ha.fit`       -> `("Ha", "*_Ha")`
+          `NGC6888_OIII.fit` -> `("OIII", "*_OIII")`
+          `M31_B.fits`       -> `("B", "*_B")`
+          `M16_Ha_DBE.fit`   -> `("Ha", "*_Ha_DBE")`
+          `B33.fit`          -> `("Universal", "通用默认")`
+          `B33_DBE.fit`      -> `("Universal", "通用默认")`
+    """
+    name = Path(str(filepath)).name
+    stem = name
+    for _ in range(3):
+        low = stem.lower()
+        if low.endswith((".fit", ".fits", ".fts", ".gz")):
             stem = Path(stem).stem
-        tokens = [t.upper() for t in re.split(r"[^A-Za-z0-9]+", stem) if t]
-        for t in tokens:
-            nb_tok = normalize_filter_name(t, channels=channels)
-            if nb_tok != "Broadband":
-                return nb_tok
-        for t in tokens:
-            hit = _match_broadband_token(t)
-            if hit:
-                return "RGB" if (channels == 3 and hit in ("L", "R", "G", "B")) else hit
+        else:
+            break
 
-    if channels == 3:
-        return "RGB"
-    return "Broadband"
+    parts = [p for p in re.split(r"[_\-\.\s]+", stem) if p]
+    # Must have at least `<target>_<suffix>` (len >= 2); index 0 is the target name, never a suffix!
+    if len(parts) < 2:
+        return "Universal", "通用默认"
+
+    lut = dict(DEFAULT_BATCH_SUFFIX_MAP)
+    if custom_suffix_map:
+        for k, v in custom_suffix_map.items():
+            lut[k.strip().lstrip("_-.").upper()] = v
+
+    # Check the very last token first (e.g. `M16_Ha` -> `Ha`, `M31_B` -> `B`)
+    last_tok = parts[-1].upper()
+    if last_tok in lut:
+        return lut[last_tok], f"*_{parts[-1]}"
+
+    # If the very last token is a neutral processing tag (e.g. `_DBE`, `_stack`) AND len >= 3,
+    # check the token immediately before it (index >= 1, so index 0 target prefix is still protected!)
+    if last_tok in _NEUTRAL_BATCH_TAILS and len(parts) >= 3:
+        prev_tok = parts[-2].upper()
+        if prev_tok in lut:
+            return lut[prev_tok], f"*_{parts[-2]}_{parts[-1]}"
+
+    return "Universal", "通用默认"
 
 
 def estimate_asi294mm_read_noise(gain: int, binning: int = 2) -> float:
@@ -462,15 +568,13 @@ def analyze_fits_context(
     cam_upper = camera.upper()
     is_asi294mm = bool("294" in cam_upper or "IMX492" in cam_upper)
 
-    # Filter & wavelength & IMX492 QE (with specific L/R/G/B/RGB & post-DBE filename recognition)
+    # Filter & wavelength & IMX492 QE (strictly header-driven for single files; no filename guessing)
     raw_filt = _extract_meta_field(
         keywords, header_dict, ("filter",), ("FILTER", "FILT", "FILTER1")
     )
     raw_filt_str = str(raw_filt) if raw_filt is not None else None
     filter_name = normalize_filter_name(raw_filt_str, channels=channels)
-    channel_band = detect_specific_channel(raw_filt_str, filename=filename_hint, channels=channels)
-    if filter_name == "Broadband" and channel_band in ("Ha", "OIII", "SII", "SHO", "HOO"):
-        filter_name = channel_band
+    channel_band = detect_specific_channel(raw_filt_str, channels=channels)
     filter_code = float(FILTER_CODES[filter_name])
     wavelength_nm = float(CHANNEL_WAVELENGTHS_NM.get(channel_band, FILTER_WAVELENGTHS_NM[filter_name]))
     qe = float(get_imx492_qe(wavelength_nm, filter_name=filter_name))

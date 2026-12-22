@@ -28,6 +28,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from .mtf_tiling import mtf_stretch
+from .batch_runner import (
+    BATCH_CHANNEL_CHOICES,
+    BATCH_CHANNEL_LABELS,
+    BatchJobItem,
+    build_batch_plan,
+    channel_profile_params,
+    discover_batch_fits_files,
+    execute_batch_jobs,
+)
 from .processors import (
     BlurXParams,
     NoiseXParams,
@@ -42,6 +51,8 @@ from .sensor_physics import FITSContext, analyze_fits_context
 # Cross-platform UI font stack: crisp on macOS Retina (PingFang SC / SF Pro) & Windows HiDPI (YaHei UI + Symbol/Emoji)
 FONT_STACK_UI = '"PingFang SC", "SF Pro Display", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", "Apple Color Emoji", sans-serif'
 FONT_STACK_MONO = '"SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo", "Segoe UI Symbol", monospace'
+
+_ACTIVE_STUDIO_WINDOW: Any = None
 
 
 def get_accelerator_checkbox_label() -> str:
@@ -81,8 +92,8 @@ def filter_accent_colors(filter_name: str, theme: str = "obsidian") -> Tuple[str
         return "#4ade80", "#0b3320"  # Broadband Green 532nm emerald
     if fn == "B":
         return "#60a5fa", "#10254a"  # Broadband Blue 450nm sapphire
-    if fn == "RGB":
-        return "#38bdf8", "#0c2d48"  # Polychromatic RGB sky-cyan
+    if fn in ("RGB", "UNIVERSAL", "BROADBAND"):
+        return "#38bdf8", "#0c2d48"  # Universal / Polychromatic sky-cyan
     return "#38bdf8", "#0c2d48"
 
 
@@ -212,6 +223,23 @@ def build_nebula_glass_stylesheet(theme: str = "obsidian") -> str:
         color: {p['text']};
         selection-background-color: {p['apply_bg']};
         border: 1px solid {p['border_hi']};
+    }}
+    QTableWidget {{
+        background-color: {p['input']};
+        color: {p['text']};
+        gridline-color: {p['border']};
+        border: 1px solid {p['border']};
+        border-radius: 7px;
+        selection-background-color: {p['accent_soft']};
+    }}
+    QHeaderView::section {{
+        background-color: {p['panel']};
+        color: {p['accent']};
+        border: none;
+        border-bottom: 1px solid {p['border']};
+        padding: 5px 6px;
+        font-weight: 700;
+        font-size: 11px;
     }}
     QFrame#ViewportFrame {{
         background-color: {p['panel']};
@@ -471,6 +499,7 @@ def launch_nebula_glass_studio(
     auto_close_ms: Optional[int] = None,
     screenshot_out_path: Optional[str] = None,
     single_instance: bool = True,
+    ipc_server_name: str = "SC_Astra_NebulaGlass_Studio_v4",
 ) -> int:
     """
     Launch the NebulaGlass Studio PyQt6 Workstation (`initial_tab`: 0=BXT, 1=SXT, 2=NXT, 3=1-Click Pipeline).
@@ -497,6 +526,7 @@ def launch_nebula_glass_studio(
         QFrame,
         QGridLayout,
         QHBoxLayout,
+        QHeaderView,
         QLabel,
         QLineEdit,
         QMainWindow,
@@ -507,6 +537,8 @@ def launch_nebula_glass_studio(
         QSizePolicy,
         QSlider,
         QStackedWidget,
+        QTableWidget,
+        QTableWidgetItem,
         QVBoxLayout,
         QWidget,
     )
@@ -1020,6 +1052,45 @@ def launch_nebula_glass_studio(
                 else:
                     self.failed.emit(str(exc), traceback.format_exc())
 
+    class BatchQueueWorker(QThread):
+        """Background worker executing a queue of `BatchJobItem` FITS files by suffix or uniform strategy."""
+
+        progress = pyqtSignal(int, int, str, float)
+        file_done = pyqtSignal(int, object, object, object, float)
+        finished_all = pyqtSignal(list, float)
+        cancelled = pyqtSignal()
+        failed = pyqtSignal(str, str)
+
+        def __init__(self, jobs: List[BatchJobItem], parent: Optional[QWidget] = None) -> None:
+            super().__init__(parent)
+            self._jobs = list(jobs)
+            self._cancel = False
+
+        def request_cancel(self) -> None:
+            self._cancel = True
+
+        def _is_cancelled(self) -> bool:
+            return self._cancel
+
+        def run(self) -> None:
+            t0 = time.perf_counter()
+            try:
+                res = execute_batch_jobs(
+                    self._jobs,
+                    progress_cb=lambda ji, tot, msg, frac: self.progress.emit(ji, tot, msg, frac),
+                    file_done_cb=lambda ji, job, bef, aft, dt: self.file_done.emit(ji, job, bef, aft, dt),
+                    cancel_cb=self._is_cancelled,
+                )
+                if self._cancel:
+                    self.cancelled.emit()
+                    return
+                self.finished_all.emit(res, time.perf_counter() - t0)
+            except Exception as exc:
+                if self._cancel or "cancel" in str(exc).lower():
+                    self.cancelled.emit()
+                else:
+                    self.failed.emit(str(exc), traceback.format_exc())
+
     class NebulaGlassStudioWindow(QMainWindow):
         """Flagship 2-Column Split-Screen Astronomical AI Studio Workstation for Siril 1.4.x."""
 
@@ -1046,6 +1117,9 @@ def launch_nebula_glass_studio(
             self._ipc_server_name: Optional[str] = None
 
             self._worker: Optional[StudioPipelineWorker] = None
+            self._batch_worker: Optional[BatchQueueWorker] = None
+            self._batch_files: List[Path] = []
+            self._batch_jobs: List[BatchJobItem] = []
             self._exec_kind: str = "roi"
             self._pipeline_queue: List[str] = []
             self._pipeline_total: int = 0
@@ -1165,10 +1239,11 @@ def launch_nebula_glass_studio(
             self.nav_group.setExclusive(True)
             self.nav_btns: List[QPushButton] = []
             nav_specs = [
-                ("✦ BlurX 反卷积", 0),
-                ("★ StarX 无损去星", 1),
-                ("◆ NoiseX 窄带降噪", 2),
-                ("▶ 一键全流程", 3),
+                ("✦ BlurX", 0),
+                ("★ StarX", 1),
+                ("◆ NoiseX", 2),
+                ("▶ 单图流水线", 3),
+                ("▤ 批量处理", 4),
             ]
             for lbl, idx_val in nav_specs:
                 b = QPushButton(lbl)
@@ -1187,6 +1262,7 @@ def launch_nebula_glass_studio(
             self._build_page_starx()
             self._build_page_noisex()
             self._build_page_pipeline()
+            self._build_page_batch()
 
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -1434,6 +1510,7 @@ def launch_nebula_glass_studio(
             self.bxt_panel = bxt_qt["BlurXConfigPanel"]()
             self.bxt_chips = PresetChipBar(
                 [
+                    ("通用均衡(0.22)", "通用均衡默认 (Universal Balanced — 窄带/宽带通用)"),
                     ("Ha 尘埃(0.32)", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
                     ("OIII 消晕(0.45)", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
                     ("SII 护弱(0.20)", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
@@ -1538,12 +1615,12 @@ def launch_nebula_glass_studio(
 
             self.pipe_chips = PresetChipBar(
                 [
+                    ("通用均衡保星", "通用全场景均衡流水线 (Universal Balanced: BXT → NXT 保星)"),
+                    ("通用去星全流程", "通用全场景去星流水线 (Universal Starless: BXT → SXT → NXT)"),
                     ("Ha 黄金全流程", "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"),
                     ("OIII 消晕全流程", "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"),
                     ("SII 弱光全流程", "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"),
-                    ("SHO 合成全流程", "SHO / HOO 线性合成图一键精修流水线 (Composite Full)"),
                     ("RGB/L 星系保星", "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)"),
-                    ("RGB 反射/暗云", "宽带 RGB 反射/暗分子云全流程 (Broadband Nebula: BXT → SXT → NXT)"),
                 ],
                 cols=3,
             )
@@ -1609,6 +1686,228 @@ def launch_nebula_glass_studio(
             lay.addStretch(1)
             self.stack.addWidget(page)
 
+        def _build_page_batch(self) -> None:
+            """5th Tab: Suffix-Routed & Universal Multi-File FITS Batch Processor."""
+            page = QWidget()
+            page.setMaximumWidth(526)
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(2, 2, 4, 2)
+            lay.setSpacing(8)
+
+            # 1. Input / Output & Extension Filter Card
+            io_card = QFrame()
+            io_card.setObjectName("GlassCard")
+            io_lay = QVBoxLayout(io_card)
+            io_lay.setContentsMargins(12, 10, 12, 10)
+            io_lay.setSpacing(6)
+
+            bt = QLabel("▤ 批量文件后缀路由工作台 (Suffix-Routed & Universal Batch Mode)")
+            bt.setObjectName("SectionTitle")
+            bd = QLabel("扫描文件夹或多文件批量处理：支持按文件尾部后缀 (*_Ha / *_OIII / *_SII / *_L / *_R / *_G / *_B) 自动分配通道参数，未匹配后缀自动采用「通用均衡默认」。")
+            bd.setObjectName("StudioSub")
+            bd.setWordWrap(True)
+            io_lay.addWidget(bt)
+            io_lay.addWidget(bd)
+
+            in_row = QHBoxLayout()
+            self.batch_in_edit = QLineEdit()
+            self.batch_in_edit.setPlaceholderText("选择待批处理的 FITS 文件夹或多文件...")
+            btn_pick_dir = QPushButton("选择目录")
+            btn_pick_files = QPushButton("选多文件")
+            in_row.addWidget(self.batch_in_edit, 1)
+            in_row.addWidget(btn_pick_dir)
+            in_row.addWidget(btn_pick_files)
+            io_lay.addLayout(in_row)
+
+            out_row = QHBoxLayout()
+            out_row.addWidget(QLabel("输出目录:"))
+            self.batch_out_edit = QLineEdit()
+            self.batch_out_edit.setPlaceholderText("默认输出到 <输入目录>/sc_astra_out")
+            btn_pick_out = QPushButton("浏览")
+            out_row.addWidget(self.batch_out_edit, 1)
+            out_row.addWidget(btn_pick_out)
+            io_lay.addLayout(out_row)
+
+            ext_row = QHBoxLayout()
+            ext_row.addWidget(QLabel("文件扩展名:"))
+            self.batch_ext_edit = QLineEdit(".fit, .fits, .fts")
+            ext_row.addWidget(self.batch_ext_edit, 1)
+            btn_rescan = QPushButton("↻ 扫描队列")
+            ext_row.addWidget(btn_rescan)
+            io_lay.addLayout(ext_row)
+            lay.addWidget(io_card)
+
+            # 2. Routing Strategy & Stages Card
+            rule_card = QFrame()
+            rule_card.setObjectName("GlassCard")
+            rule_lay = QVBoxLayout(rule_card)
+            rule_lay.setContentsMargins(12, 9, 12, 9)
+            rule_lay.setSpacing(6)
+
+            self.chk_batch_by_suffix = QCheckBox("按文件后缀自动匹配通道策略 (未匹配走「通用均衡」，关闭则统一用当前参数)")
+            self.chk_batch_by_suffix.setChecked(True)
+            rule_lay.addWidget(self.chk_batch_by_suffix)
+
+            suf_row = QHBoxLayout()
+            suf_row.addWidget(QLabel("自定义后缀补充:"))
+            self.batch_suffix_edit = QLineEdit()
+            self.batch_suffix_edit.setPlaceholderText("可选，如: _h=Ha, _o=OIII, _s=SII, _lum=L")
+            suf_row.addWidget(self.batch_suffix_edit, 1)
+            rule_lay.addLayout(suf_row)
+
+            st_row = QHBoxLayout()
+            st_row.addWidget(QLabel("执行模块:"))
+            self.chk_batch_bxt = QCheckBox("BlurX 反卷积")
+            self.chk_batch_bxt.setChecked(True)
+            self.chk_batch_sxt = QCheckBox("StarX 去星(导星层)")
+            self.chk_batch_sxt.setChecked(False)
+            self.chk_batch_nxt = QCheckBox("NoiseX 降噪")
+            self.chk_batch_nxt.setChecked(True)
+            st_row.addWidget(self.chk_batch_bxt)
+            st_row.addWidget(self.chk_batch_sxt)
+            st_row.addWidget(self.chk_batch_nxt)
+            st_row.addStretch(1)
+            rule_lay.addLayout(st_row)
+            lay.addWidget(rule_card)
+
+            # 3. Interactive Batch Queue Table
+            tbl_card = QFrame()
+            tbl_card.setObjectName("GlassCard")
+            tbl_lay = QVBoxLayout(tbl_card)
+            tbl_lay.setContentsMargins(10, 8, 10, 8)
+            tbl_lay.setSpacing(5)
+            self.lbl_batch_summary = QLabel("✦ 批量队列 (0 个文件) — 可在下表逐文件检查或手动下拉修改通道策略")
+            self.lbl_batch_summary.setObjectName("SectionTitle")
+            tbl_lay.addWidget(self.lbl_batch_summary)
+
+            self.batch_table = QTableWidget(0, 4)
+            self.batch_table.setHorizontalHeaderLabels(["文件名", "后缀识别", "应用通道策略", "状态"])
+            self.batch_table.verticalHeader().setVisible(False)
+            self.batch_table.setMinimumHeight(230)
+            hdr_v = self.batch_table.horizontalHeader()
+            hdr_v.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            hdr_v.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            hdr_v.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+            hdr_v.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+            tbl_lay.addWidget(self.batch_table)
+            lay.addWidget(tbl_card, 1)
+
+            btn_pick_dir.clicked.connect(self._on_batch_pick_dir)
+            btn_pick_files.clicked.connect(self._on_batch_pick_files)
+            btn_pick_out.clicked.connect(self._on_batch_pick_out_dir)
+            btn_rescan.clicked.connect(self._rebuild_batch_table)
+            self.chk_batch_by_suffix.toggled.connect(self._rebuild_batch_table)
+            self.batch_suffix_edit.textChanged.connect(self._rebuild_batch_table)
+            self.chk_batch_bxt.toggled.connect(self._rebuild_batch_table)
+            self.chk_batch_sxt.toggled.connect(self._rebuild_batch_table)
+            self.chk_batch_nxt.toggled.connect(self._rebuild_batch_table)
+
+            self.stack.addWidget(page)
+
+        def _on_batch_pick_dir(self) -> None:
+            d = QFileDialog.getExistingDirectory(self, "选择批量 FITS 输入目录", str(Path.home()))
+            if d:
+                self.batch_in_edit.setText(d)
+                if not self.batch_out_edit.text().strip():
+                    self.batch_out_edit.setText(str(Path(d) / "sc_astra_out"))
+                exts = [e.strip() for e in self.batch_ext_edit.text().split(",") if e.strip()]
+                self._batch_files = discover_batch_fits_files([d], extensions=exts)
+                self._rebuild_batch_table()
+
+        def _on_batch_pick_files(self) -> None:
+            fps, _ = QFileDialog.getOpenFileNames(
+                self,
+                "选择多个 FITS 文件",
+                str(Path.home()),
+                "FITS Astronomical Images (*.fit *.fits *.fts);;All Files (*)",
+            )
+            if fps:
+                self._batch_files = [Path(f).resolve() for f in fps]
+                self.batch_in_edit.setText(f"已选 {len(fps)} 个文件 ({Path(fps[0]).parent})")
+                if not self.batch_out_edit.text().strip():
+                    self.batch_out_edit.setText(str(Path(fps[0]).parent / "sc_astra_out"))
+                self._rebuild_batch_table()
+
+        def _on_batch_pick_out_dir(self) -> None:
+            d = QFileDialog.getExistingDirectory(self, "选择批量输出目录", self.batch_out_edit.text() or str(Path.home()))
+            if d:
+                self.batch_out_edit.setText(d)
+                self._rebuild_batch_table()
+
+        def _rebuild_batch_table(self) -> None:
+            in_txt = self.batch_in_edit.text().strip()
+            if in_txt and Path(in_txt).is_dir():
+                exts = [e.strip() for e in self.batch_ext_edit.text().split(",") if e.strip()] or [".fit", ".fits", ".fts"]
+                self._batch_files = discover_batch_fits_files([in_txt], extensions=exts)
+
+            if not self._batch_files:
+                self._batch_jobs = []
+                self.batch_table.setRowCount(0)
+                self.lbl_batch_summary.setText("✦ 批量队列 (0 个文件) — 请先选择输入文件夹或多个 .FIT 文件")
+                return
+
+            out_txt = self.batch_out_edit.text().strip()
+            out_dir = Path(out_txt) if out_txt else (self._batch_files[0].parent / "sc_astra_out")
+            stages = []
+            if self.chk_batch_bxt.isChecked():
+                stages.append("bxt")
+            if self.chk_batch_sxt.isChecked():
+                stages.append("sxt")
+            if self.chk_batch_nxt.isChecked():
+                stages.append("nxt")
+
+            self._batch_jobs = build_batch_plan(
+                files=self._batch_files,
+                output_dir=out_dir,
+                stages=stages or ["bxt"],
+                route_by_suffix=self.chk_batch_by_suffix.isChecked(),
+                custom_suffix_spec=self.batch_suffix_edit.text().strip(),
+                uniform_bxt=self.bxt_panel.get_params(),
+                uniform_sxt=self.sxt_panel.get_params(),
+                uniform_nxt=self.nxt_panel.get_params(),
+                use_gpu=self.bxt_panel.chk_use_gpu.isChecked(),
+            )
+
+            self.batch_table.setRowCount(len(self._batch_jobs))
+            for r_i, jb in enumerate(self._batch_jobs):
+                it_name = QTableWidgetItem(jb.input_path.name)
+                it_name.setFlags(it_name.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                it_suf = QTableWidgetItem(jb.matched_suffix)
+                it_suf.setFlags(it_suf.flags() & ~Qt.ItemFlag.ItemIsEditable)
+
+                ch_combo = QComboBox()
+                for ck in BATCH_CHANNEL_CHOICES:
+                    ch_combo.addItem(ck)
+                ch_combo.setCurrentText(jb.channel_key)
+                ch_combo.setToolTip(BATCH_CHANNEL_LABELS.get(jb.channel_key, ""))
+                ch_combo.currentTextChanged.connect(
+                    lambda new_ch, row_idx=r_i: self._on_batch_row_channel_overridden(row_idx, new_ch)
+                )
+
+                it_st = QTableWidgetItem("待处理")
+                it_st.setFlags(it_st.flags() & ~Qt.ItemFlag.ItemIsEditable)
+
+                self.batch_table.setItem(r_i, 0, it_name)
+                self.batch_table.setItem(r_i, 1, it_suf)
+                self.batch_table.setCellWidget(r_i, 2, ch_combo)
+                self.batch_table.setItem(r_i, 3, it_st)
+
+            self.lbl_batch_summary.setText(
+                f"✦ 批量队列 ({len(self._batch_jobs)} 个文件 → {out_dir.name}/) • 可手动调整单文件通道"
+            )
+
+        def _on_batch_row_channel_overridden(self, row_idx: int, new_channel: str) -> None:
+            if 0 <= row_idx < len(self._batch_jobs):
+                jb = self._batch_jobs[row_idx]
+                bxt_p, sxt_p, nxt_p = channel_profile_params(
+                    new_channel,
+                    use_gpu=self.bxt_panel.chk_use_gpu.isChecked(),
+                )
+                jb.channel_key = new_channel
+                jb.bxt_params = bxt_p
+                jb.sxt_params = sxt_p
+                jb.nxt_params = nxt_p
+
         # -----------------------------------------------------------------
         # Theme, Navigation & HUD Telemetry
         # -----------------------------------------------------------------
@@ -1633,7 +1932,7 @@ def launch_nebula_glass_studio(
             self._apply_current_theme()
 
         def _switch_tab(self, idx: int) -> None:
-            idx = max(0, min(3, int(idx)))
+            idx = max(0, min(4, int(idx)))
             self.stack.setCurrentIndex(idx)
             for i, b in enumerate(self.nav_btns):
                 b.setChecked(i == idx)
@@ -1646,9 +1945,12 @@ def launch_nebula_glass_studio(
             elif idx == 2:
                 self.btn_preview.setText("◆ 预览 NoiseX 降噪对比")
                 self.btn_apply.setText("▶ 应用 NoiseX 到全图")
-            else:
+            elif idx == 3:
                 self.btn_preview.setText("✦ 预览全流程拉帘对比")
                 self.btn_apply.setText("▶ 一键执行全流程")
+            else:
+                self.btn_preview.setText("↻ 重新扫描目录队列")
+                self.btn_apply.setText("▶ 开始批量处理队列")
 
         def _refresh_hud_labels(self) -> None:
             use_gpu = self.bxt_panel.chk_use_gpu.isChecked()
@@ -1678,7 +1980,9 @@ def launch_nebula_glass_studio(
 
             disp_band = getattr(ctx, "channel_band", ctx.filter_name) or ctx.filter_name
             fg, bg = filter_accent_colors(disp_band, theme=self.current_theme)
-            if disp_band in ("RGB", "SHO", "HOO"):
+            if disp_band in ("Universal", "Broadband"):
+                self.lbl_filter_pill.setText(f"● 通用图像 ({ctx.channels}ch)")
+            elif disp_band in ("RGB", "SHO", "HOO"):
                 self.lbl_filter_pill.setText(f"● {disp_band} ({ctx.channels}ch)")
             else:
                 self.lbl_filter_pill.setText(f"● {disp_band} ({ctx.wavelength_nm:.1f}nm)")
@@ -1768,15 +2072,12 @@ def launch_nebula_glass_studio(
             self.btn_reset.setEnabled(False)
             self.cached_siril_stars = None
 
-            self.fits_ctx = analyze_fits_context(
-                self.orig_pixels,
-                keywords=self.keywords,
-                filename_hint=self.filename,
-            )
+            self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
             default_stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename)
             self.sxt_panel.set_default_stars_path_hint(default_stars_fp)
 
-            if initial:
+            # Single-file mode prioritizes Universal Balanced generality unless explicit FITS FILTER header exists
+            if initial and getattr(self.fits_ctx, "channel_band", "Universal") != "Universal":
                 self._apply_recommended_workflow()
                 self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
                 self._update_pipeline_cards()
@@ -1805,16 +2106,13 @@ def launch_nebula_glass_studio(
             self.preview_active = False
             self.btn_reset.setEnabled(False)
             self.cached_siril_stars = None
-            self.fits_ctx = analyze_fits_context(
-                self.orig_pixels,
-                header_dict=dict(header),
-                filename_hint=fp,
-            )
+            self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(header))
             out_stars = str(Path(fp).parent / f"stars_{Path(fp).stem}.fit")
             self.sxt_panel.set_default_stars_path_hint(out_stars)
-            self._apply_recommended_workflow()
-            self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
-            self._update_pipeline_cards()
+            if getattr(self.fits_ctx, "channel_band", "Universal") != "Universal":
+                self._apply_recommended_workflow()
+                self.bxt_panel.apply_recommended_for_context(self.fits_ctx)
+                self._update_pipeline_cards()
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
@@ -1850,6 +2148,9 @@ def launch_nebula_glass_studio(
             self.stack.setEnabled(not busy)
 
         def _on_preview_clicked(self) -> None:
+            if self.stack.currentIndex() == 4:
+                self._rebuild_batch_table()
+                return
             if self.orig_pixels is None:
                 QMessageBox.warning(self, "尚未加载图像", "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。")
                 return
@@ -1915,6 +2216,9 @@ def launch_nebula_glass_studio(
                 self.progress_bar.setFormat("已恢复预览前原始图像")
 
         def _on_apply_clicked(self) -> None:
+            if self.stack.currentIndex() == 4:
+                self._start_batch_queue()
+                return
             if self.orig_pixels is None:
                 QMessageBox.warning(self, "尚未加载图像", "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。")
                 return
@@ -2008,6 +2312,78 @@ def launch_nebula_glass_studio(
                 self._worker.request_cancel()
                 self.btn_cancel.setEnabled(False)
                 self.progress_bar.setFormat("正在安全中止任务...")
+            if self._batch_worker is not None and self._batch_worker.isRunning():
+                self._batch_worker.request_cancel()
+                self.btn_cancel.setEnabled(False)
+                self.progress_bar.setFormat("正在安全中止批量队列...")
+
+        def _start_batch_queue(self) -> None:
+            if not self._batch_jobs:
+                self._rebuild_batch_table()
+            if not self._batch_jobs:
+                QMessageBox.warning(self, "批量队列为空", "请先选择包含 .fit / .fits 文件的输入目录或多个文件。")
+                return
+            stages = []
+            if self.chk_batch_bxt.isChecked():
+                stages.append("bxt")
+            if self.chk_batch_sxt.isChecked():
+                stages.append("sxt")
+            if self.chk_batch_nxt.isChecked():
+                stages.append("nxt")
+            if not stages:
+                QMessageBox.warning(self, "未选择模块", "请至少勾选一个批处理执行模块 (BlurX / StarX / NoiseX)。")
+                return
+            for r_i, jb in enumerate(self._batch_jobs):
+                jb.stages = tuple(stages)
+                it = self.batch_table.item(r_i, 3)
+                if it is not None:
+                    it.setText("排队中")
+
+            self._set_busy(True)
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat(f"开始批量处理 ({len(self._batch_jobs)} 个文件)...")
+
+            self._batch_worker = BatchQueueWorker(self._batch_jobs, parent=self)
+            self._batch_worker.progress.connect(self._on_batch_progress)
+            self._batch_worker.file_done.connect(self._on_batch_file_done)
+            self._batch_worker.finished_all.connect(self._on_batch_finished_all)
+            self._batch_worker.cancelled.connect(self._on_worker_cancelled)
+            self._batch_worker.failed.connect(self._on_worker_failed)
+            self._batch_worker.start()
+
+        def _on_batch_progress(self, job_idx: int, _total: int, msg: str, frac: float) -> None:
+            pct = int(round(np.clip(frac, 0.0, 1.0) * 100))
+            self.progress_bar.setValue(pct)
+            self.progress_bar.setFormat(f"{pct}% — {msg}")
+            it = self.batch_table.item(job_idx, 3)
+            if it is not None:
+                it.setText("处理中...")
+
+        def _on_batch_file_done(
+            self,
+            job_idx: int,
+            job_obj: object,
+            before_arr: object,
+            after_arr: object,
+            dt: float,
+        ) -> None:
+            jb: BatchJobItem = job_obj  # type: ignore[assignment]
+            it = self.batch_table.item(job_idx, 3)
+            if it is not None:
+                it.setText(f"✓ 完成 ({dt:.1f}s)")
+            self.viewport.set_images(
+                np.asarray(before_arr),
+                np.asarray(after_arr),
+                stage_caption=f"{jb.input_path.name} [{jb.channel_key}]",
+            )
+
+        def _on_batch_finished_all(self, results: list, total_dt: float) -> None:
+            self._set_busy(False)
+            self.progress_bar.setValue(100)
+            out_dir = self._batch_jobs[0].output_path.parent if self._batch_jobs else Path(".")
+            self.progress_bar.setFormat(
+                f"✦ 批量处理完成 ({len(results)} 个文件 • {total_dt:.2f}s) → 已输出至 {out_dir}"
+            )
 
         def _on_worker_progress(self, msg: str, frac: float) -> None:
             pct = int(round(np.clip(frac, 0.0, 1.0) * 100))
@@ -2117,17 +2493,9 @@ def launch_nebula_glass_studio(
                 self.viewport_pixels = res_np.copy()
                 self.cached_siril_stars = None
                 if self.siril is not None:
-                    self.fits_ctx = analyze_fits_context(
-                        self.orig_pixels,
-                        keywords=self.keywords,
-                        filename_hint=self.filename,
-                    )
+                    self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
                 elif self.header_obj is not None:
-                    self.fits_ctx = analyze_fits_context(
-                        self.orig_pixels,
-                        header_dict=dict(self.header_obj),
-                        filename_hint=self.filename,
-                    )
+                    self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(self.header_obj))
 
                 self._pipeline_step_idx += 1
                 self._launch_next_stage()
@@ -2152,7 +2520,10 @@ def launch_nebula_glass_studio(
                         continue
                     sock.waitForReadyRead(200)
                     cmd = bytes(sock.readAll()).decode("utf-8", errors="ignore").strip()
-                    is_busy = bool(self._worker is not None and self._worker.isRunning())
+                    is_busy = bool(
+                    (self._worker is not None and self._worker.isRunning())
+                    or (self._batch_worker is not None and self._batch_worker.isRunning())
+                )
                     if cmd == "YIELD_OR_RAISE":
                         if is_busy:
                             sock.write(b"BUSY")
@@ -2186,6 +2557,9 @@ def launch_nebula_glass_studio(
             if self._worker is not None and self._worker.isRunning():
                 self._worker.request_cancel()
                 self._worker.wait(3000)
+            if self._batch_worker is not None and self._batch_worker.isRunning():
+                self._batch_worker.request_cancel()
+                self._batch_worker.wait(3000)
             if self._roi_preview_dirty and self.siril is not None and self.orig_pixels is not None:
                 self._restore_original_preview(silent=True)
             if self._ipc_server is not None:
@@ -2201,6 +2575,9 @@ def launch_nebula_glass_studio(
                     self.siril.reset_progress()
                 except Exception:
                     pass
+            global _ACTIVE_STUDIO_WINDOW
+            if _ACTIVE_STUDIO_WINDOW is self:
+                _ACTIVE_STUDIO_WINDOW = None
             super().closeEvent(event)
 
     app = QApplication.instance()
@@ -2211,7 +2588,6 @@ def launch_nebula_glass_studio(
     app.setStyle("Fusion")
 
     # Single-instance guard across Siril script launches (prevents stacking multiple windows!)
-    ipc_server_name = "SC_Astra_NebulaGlass_Studio_v4"
     ipc_server: Optional[QLocalServer] = None
     if single_instance and not screenshot_out_path:
         probe = QLocalSocket()
@@ -2267,7 +2643,9 @@ def launch_nebula_glass_studio(
             if os.path.isfile(_fp):
                 QFontDatabase.addApplicationFont(_fp)
 
+    global _ACTIVE_STUDIO_WINDOW
     win = NebulaGlassStudioWindow(siril=siril_iface, start_tab=initial_tab)
+    _ACTIVE_STUDIO_WINDOW = win
     if ipc_server is not None:
         win.attach_single_instance_server(ipc_server, ipc_server_name)
     if initial_theme in ("obsidian", "night_red", "daylight"):

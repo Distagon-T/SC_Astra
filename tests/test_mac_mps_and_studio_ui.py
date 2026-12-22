@@ -312,7 +312,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             finally:
                 done_loop.quit()
 
-        sui.launch_nebula_glass_studio(siril_iface=mock_siril, initial_tab=0)
+        sui.launch_nebula_glass_studio(siril_iface=mock_siril, initial_tab=0, single_instance=False)
         QTimer.singleShot(80, _drive_preview_and_apply)
         QTimer.singleShot(60000, done_loop.quit)
         done_loop.exec()
@@ -327,7 +327,13 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         import rc_astro_siril.studio_ui as sui
 
         app = QApplication.instance() or QApplication(sys.argv)
-        sui.launch_nebula_glass_studio(siril_iface=None, initial_tab=0, single_instance=True)
+        test_pipe = f"SC_Astra_UnitTest_IPC_{os.getpid()}"
+        sui.launch_nebula_glass_studio(
+            siril_iface=None,
+            initial_tab=0,
+            single_instance=True,
+            ipc_server_name=test_pipe,
+        )
         app.processEvents()
 
         win1 = next(w for w in app.topLevelWidgets() if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible())
@@ -335,7 +341,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
 
         # Simulate a second Siril script process connecting with YIELD_OR_RAISE
         sock = QLocalSocket()
-        sock.connectToServer("SC_Astra_NebulaGlass_Studio_v4")
+        sock.connectToServer(test_pipe)
         self.assertTrue(sock.waitForConnected(500))
         sock.write(b"YIELD_OR_RAISE")
         sock.flush()
@@ -352,32 +358,73 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         self.assertFalse(win1.isVisible(), "Idle first window must close automatically when a new instance launches!")
 
     def test_broadband_lrgb_channel_detection_psf_align_and_reference_guide(self) -> None:
-        """Verify L/R/G/B/RGB filter & filename detection, RGB polychromatic PSF align, and 10-row UI reference guide."""
+        """Verify single-file Universal default, Batch trailing-suffix routing, RGB PSF align, and 11-row UI reference guide."""
+        from astropy.io import fits
         import RC_BlurXTerminator as mod_bxt
+        from rc_astro_siril.batch_runner import (
+            build_batch_plan,
+            discover_batch_fits_files,
+            execute_batch_jobs,
+        )
         from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
-        from rc_astro_siril.sensor_physics import analyze_fits_context, detect_specific_channel
+        from rc_astro_siril.sensor_physics import (
+            analyze_fits_context,
+            detect_specific_channel,
+            match_channel_by_filename_suffix,
+            parse_custom_suffix_map,
+        )
 
-        # 1. Header & post-DBE filename channel recognition
-        self.assertEqual(detect_specific_channel(None, "Ha_DBE.fit", 1), "Ha")
-        self.assertEqual(detect_specific_channel(None, "OIII_stack.fit", 1), "OIII")
-        self.assertEqual(detect_specific_channel("Luminance", None, 1), "L")
-        self.assertEqual(detect_specific_channel("Red", None, 1), "R")
-        self.assertEqual(detect_specific_channel(None, "G_DBE.fit", 1), "G")
-        self.assertEqual(detect_specific_channel(None, "B_linear.fit", 1), "B")
-        self.assertEqual(detect_specific_channel(None, "M31_master.fit", 3), "RGB")
+        # 1. Single-file mode prioritizes Universal generality (no filename guessing!)
+        self.assertEqual(detect_specific_channel(None, 1), "Universal")
+        self.assertEqual(detect_specific_channel("Luminance", 1), "L")
+        self.assertEqual(detect_specific_channel("Red", 1), "R")
+        self.assertEqual(detect_specific_channel("Green", 1), "G")
+        self.assertEqual(detect_specific_channel("Blue", 1), "B")
 
         rng = np.random.default_rng(314)
-        dummy = (0.02 + 0.003 * rng.random((128, 128), dtype=np.float32)).astype(np.float32)
-        ctx_b = analyze_fits_context(dummy, header_dict={}, filename_hint="B_DBE.fit")
-        self.assertEqual(ctx_b.channel_band, "B")
-        self.assertAlmostEqual(ctx_b.wavelength_nm, 450.0, places=1)
-        self.assertIn("Blue 450nm", mod_bxt.recommend_blurx_preset_for_context(ctx_b))
+        dummy = (0.02 + 0.003 * rng.random((96, 96), dtype=np.float32)).astype(np.float32)
+        ctx_single = analyze_fits_context(dummy, header_dict={})
+        self.assertEqual(ctx_single.channel_band, "Universal")
+        self.assertIn("Universal Balanced", mod_bxt.recommend_blurx_preset_for_context(ctx_single))
 
-        ctx_ha_dbe = analyze_fits_context(dummy, header_dict={}, filename_hint="Ha_DBE.fit")
-        self.assertEqual(ctx_ha_dbe.filter_name, "Ha")
-        self.assertIn("Ha Crisp", mod_bxt.recommend_blurx_preset_for_context(ctx_ha_dbe))
+        # 2. Batch trailing-suffix matcher protects catalog prefixes (B33, L1551, M31) while matching *_Ha, *_B, etc.
+        self.assertEqual(match_channel_by_filename_suffix("M16_Ha.fit")[0], "Ha")
+        self.assertEqual(match_channel_by_filename_suffix("NGC6888_OIII_DBE.fit")[0], "OIII")
+        self.assertEqual(match_channel_by_filename_suffix("M31_L.fits")[0], "L")
+        self.assertEqual(match_channel_by_filename_suffix("M31_R.fit")[0], "R")
+        self.assertEqual(match_channel_by_filename_suffix("M31_G.fit")[0], "G")
+        self.assertEqual(match_channel_by_filename_suffix("M31_B.fit")[0], "B")
+        self.assertEqual(match_channel_by_filename_suffix("B33.fit")[0], "Universal")
+        self.assertEqual(match_channel_by_filename_suffix("B33_DBE.fit")[0], "Universal")
+        self.assertEqual(match_channel_by_filename_suffix("L1551_master.fit")[0], "Universal")
+        cmap = parse_custom_suffix_map("_h=Ha, _clr=L")
+        self.assertEqual(match_channel_by_filename_suffix("IC1805_h.fit", cmap)[0], "Ha")
+        self.assertEqual(match_channel_by_filename_suffix("M51_clr.fits", cmap)[0], "L")
 
-        # 2. Polychromatic 3-channel RGB PSF alignment (bloated Blue stars aligned to sharp Green)
+        # 3. End-to-end Batch Runner execution (suffix routing + Universal fallback)
+        b_in = TMP_ROOT / "unit_batch_in"
+        b_out = TMP_ROOT / "unit_batch_out"
+        b_in.mkdir(parents=True, exist_ok=True)
+        for fn in ("Target_Ha.fit", "Target_B.fits", "B33_Horsehead.fit"):
+            fits.writeto(b_in / fn, dummy, overwrite=True)
+
+        found = discover_batch_fits_files([b_in])
+        self.assertEqual(len(found), 3)
+        plan = build_batch_plan(found, output_dir=b_out, stages=("bxt",), route_by_suffix=True)
+        by_name = {jb.input_path.name: jb for jb in plan}
+        self.assertEqual(by_name["Target_Ha.fit"].channel_key, "Ha")
+        self.assertAlmostEqual(by_name["Target_Ha.fit"].bxt_params.sharpen_stars, 0.32, places=2)
+        self.assertEqual(by_name["Target_B.fits"].channel_key, "B")
+        self.assertAlmostEqual(by_name["Target_B.fits"].bxt_params.sharpen_stars, 0.28, places=2)
+        self.assertEqual(by_name["B33_Horsehead.fit"].channel_key, "Universal")
+        self.assertAlmostEqual(by_name["B33_Horsehead.fit"].bxt_params.sharpen_stars, 0.22, places=2)
+
+        batch_res = execute_batch_jobs(plan)
+        self.assertEqual(len(batch_res), 3)
+        for r_item in batch_res:
+            self.assertTrue(Path(r_item["output"]).is_file())
+
+        # 4. Polychromatic 3-channel RGB PSF alignment (bloated Blue stars aligned to sharp Green)
         rgb = (0.02 + 0.002 * rng.random((3, 192, 192), dtype=np.float32)).astype(np.float32)
         k_r = render_elliptical_moffat_kernel(19, 3.0, 2.9, 0.0)
         k_g = render_elliptical_moffat_kernel(19, 2.5, 2.4, 0.0)
@@ -395,8 +442,9 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         self.assertEqual(out_rgb.shape, (3, 192, 192))
         self.assertTrue(info_rgb["rgb_psf_aligned"])
 
-        # 3. Verify all 10 rows of CHANNEL_REFERENCE_GUIDE resolve to valid presets
-        self.assertEqual(len(mod_bxt.CHANNEL_REFERENCE_GUIDE), 10)
+        # 5. Verify all 11 rows of CHANNEL_REFERENCE_GUIDE resolve to valid presets (starting with Universal)
+        self.assertEqual(len(mod_bxt.CHANNEL_REFERENCE_GUIDE), 11)
+        self.assertEqual(mod_bxt.CHANNEL_REFERENCE_GUIDE[0][0], "Universal")
         for _band, _lbl, _vs, _vh, _vn, _note, preset_title in mod_bxt.CHANNEL_REFERENCE_GUIDE:
             self.assertIn(preset_title, mod_bxt.BLURX_PRESETS)
 
