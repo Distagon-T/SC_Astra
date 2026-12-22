@@ -292,7 +292,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Output FITS path for extracted star layer (defaults to stars_<stem>.fit)",
     )
     p.add_argument("--apply", action="store_true", help="Run pipeline headlessly inside Siril")
-    p.add_argument("--gui", action="store_true", help="Force interactive 4-Tab PyQt6 GUI inside Siril")
+    p.add_argument("--gui", action="store_true", help="Force interactive PyQt6 GUI")
+    p.add_argument(
+        "--lang",
+        choices=("auto", "en", "zh"),
+        default="auto",
+        help="UI language: auto (OS/saved preference), en (English), or zh (Chinese)",
+    )
     p.add_argument(
         "--preset",
         type=str,
@@ -670,7 +676,11 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 # PyQt6 Unified 4-Tab Flagship Workstation GUI
 # ---------------------------------------------------------------------------
-def launch_siril_gui(siril: Any, standalone_fits_path: Optional[str] = None) -> int:
+def launch_siril_gui(
+    siril: Any,
+    standalone_fits_path: Optional[str] = None,
+    lang: Optional[str] = None,
+) -> int:
     _require_rc_backend()
     from rc_astro_siril.studio_ui import launch_nebula_glass_studio
 
@@ -678,6 +688,7 @@ def launch_siril_gui(siril: Any, standalone_fits_path: Optional[str] = None) -> 
         siril_iface=siril,
         initial_tab=3,
         standalone_fits_path=standalone_fits_path,
+        lang=None if lang in (None, "auto") else lang,
     )
 
 
@@ -1516,7 +1527,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     has_pipe = bool(os.getenv("MY_PIPE") or os.getenv("MY_SOCKET"))
 
     if args.gui and not has_pipe:
-        return launch_siril_gui(None, standalone_fits_path=args.input)
+        return launch_siril_gui(None, standalone_fits_path=args.input, lang=args.lang)
 
     if (args.input or args.output or args.batch_dir) or not has_pipe:
         if not args.input and not args.output and not args.batch_dir:
@@ -1549,7 +1560,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         if is_headless_run:
             return run_siril_headless(siril, args)
-        return launch_siril_gui(siril)
+        return launch_siril_gui(siril, lang=args.lang)
     finally:
         try:
             siril.disconnect()

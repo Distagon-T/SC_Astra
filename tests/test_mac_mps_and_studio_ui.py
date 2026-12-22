@@ -448,6 +448,112 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         for _band, _lbl, _vs, _vh, _vn, _note, preset_title in mod_bxt.CHANNEL_REFERENCE_GUIDE:
             self.assertIn(preset_title, mod_bxt.BLURX_PRESETS)
 
+    def test_english_edition_ui_and_live_language_toggle(self) -> None:
+        """Verify 100% English UI localization, preset loading in English, live EN<->ZH toggle, and SC_Astra_Studio_EN.py."""
+        import re
+        import subprocess
+        from PyQt6.QtWidgets import (
+            QApplication,
+            QCheckBox,
+            QComboBox,
+            QGroupBox,
+            QLabel,
+            QPushButton,
+        )
+        import rc_astro_siril.i18n as i18n
+        import rc_astro_siril.studio_ui as sui
+
+        prefs_fp = i18n._prefs_file_path()
+        prev_prefs = prefs_fp.read_bytes() if prefs_fp.is_file() else None
+        cjk_re = re.compile(r"[\u4e00-\u9fff]")
+
+        try:
+            # 1. Verify bidirectional preset dictionary & 11-row English reference guide
+            self.assertEqual(len(i18n.CHANNEL_REFERENCE_GUIDE_EN), 11)
+            for k, en_v in i18n.PRESET_KEY_TO_EN.items():
+                self.assertIsNone(cjk_re.search(en_v), f"English preset still has CJK: {en_v}")
+                self.assertEqual(i18n.canonical_preset_key(en_v), k)
+
+            # 2. Launch Studio UI explicitly in English mode (isolated from any live desktop window)
+            app = QApplication.instance() or QApplication(sys.argv)
+            sui.launch_nebula_glass_studio(
+                siril_iface=None,
+                initial_tab=0,
+                single_instance=False,
+                lang="en",
+            )
+            app.processEvents()
+            win = next(
+                w
+                for w in app.topLevelWidgets()
+                if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible()
+            )
+            self.assertEqual(win._lang, "en")
+            self.assertIn("NebulaGlass Astrophotography AI Studio", win.windowTitle())
+            self.assertEqual([b.text() for b in win.nav_btns], ["✦ BlurX", "★ StarX", "◆ NoiseX", "▶ Pipeline", "▤ Batch"])
+            self.assertEqual(win.btn_lang.text(), "🌐 中文")
+
+            # Audit EVERY label, button, checkbox, groupbox, combo item, and batch header for zero CJK leaks!
+            leaked_cjk = []
+            for w in win.findChildren((QLabel, QPushButton, QCheckBox, QGroupBox)):
+                if w is win.btn_lang:
+                    continue
+                txt = w.title() if isinstance(w, QGroupBox) else w.text()
+                if cjk_re.search(txt):
+                    leaked_cjk.append(f"{w.__class__.__name__}: {txt}")
+            for cb in win.findChildren(QComboBox):
+                for ci in range(cb.count()):
+                    it_txt = cb.itemText(ci)
+                    if cjk_re.search(it_txt):
+                        leaked_cjk.append(f"QComboBoxItem: {it_txt}")
+            for col_i in range(win.batch_table.columnCount()):
+                hdr_it = win.batch_table.horizontalHeaderItem(col_i)
+                if hdr_it and cjk_re.search(hdr_it.text()):
+                    leaked_cjk.append(f"BatchHeader[{col_i}]: {hdr_it.text()}")
+            self.assertEqual(leaked_cjk, [], f"Untranslated CJK found in English mode: {leaked_cjk}")
+
+            # 3. Verify clicking an English Reference Table 'Load' button applies exact OIII parameters (0.45 / -0.35)
+            _pill, _slbl, _note, oiii_load_btn = win._ref_row_widgets[2]
+            self.assertEqual(oiii_load_btn.text(), "Load")
+            oiii_load_btn.click()
+            app.processEvents()
+            p_oiii = win.bxt_panel.get_params()
+            self.assertAlmostEqual(p_oiii.sharpen_stars, 0.45, places=2)
+            self.assertAlmostEqual(p_oiii.adjust_halos, -0.35, places=2)
+
+            # 4. Verify live EN -> ZH -> EN toggle updates UI instantaneously
+            win.btn_lang.click()
+            app.processEvents()
+            self.assertEqual(win._lang, "zh")
+            self.assertEqual(win.btn_lang.text(), "🌐 EN")
+            self.assertEqual(win.nav_btns[4].text(), "▤ 批量处理")
+
+            win.btn_lang.click()
+            app.processEvents()
+            self.assertEqual(win._lang, "en")
+            self.assertEqual(win.btn_lang.text(), "🌐 中文")
+            self.assertEqual(win.nav_btns[4].text(), "▤ Batch")
+            win.close()
+            app.processEvents()
+
+            # 5. Verify 1-click English plugin entry script CLI `--help`
+            en_plugin = WORKSPACE_ROOT / "siril_plugins" / "SC_Astra_Studio_EN.py"
+            self.assertTrue(en_plugin.is_file())
+            proc = subprocess.run(
+                [sys.executable, str(en_plugin), "--help"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("--lang", proc.stdout)
+        finally:
+            if prev_prefs is None:
+                if prefs_fp.is_file():
+                    prefs_fp.unlink()
+            else:
+                prefs_fp.write_bytes(prev_prefs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

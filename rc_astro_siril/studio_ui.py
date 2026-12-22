@@ -37,6 +37,14 @@ from .batch_runner import (
     discover_batch_fits_files,
     execute_batch_jobs,
 )
+from .i18n import (
+    CHANNEL_REFERENCE_GUIDE_EN,
+    canonical_preset_key,
+    localized_preset_label,
+    resolve_initial_language,
+    save_language_preference,
+    tr,
+)
 from .processors import (
     BlurXParams,
     NoiseXParams,
@@ -55,11 +63,21 @@ FONT_STACK_MONO = '"SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "Me
 _ACTIVE_STUDIO_WINDOW: Any = None
 
 
-def get_accelerator_checkbox_label() -> str:
+def get_accelerator_checkbox_label(lang: str = "zh") -> str:
     """Return platform-aware GPU toggle label (Apple Silicon M-series vs NVIDIA CUDA vs DirectML)."""
     info = get_device_info(use_gpu=True)
     dev = str(info.get("device", "cpu")).lower()
     name = str(info.get("name", "")).replace("NVIDIA GeForce ", "").strip()
+    if lang == "en":
+        if dev == "mps" or (sys.platform == "darwin" and dev in ("coreml", "cpu")):
+            return f"★ Enable Apple Silicon Metal Acceleration ({name})" if "Apple" in name else "★ Enable Apple Silicon Metal / CoreML"
+        if dev == "coreml":
+            return f"★ Enable CoreML Neural Engine ({name})"
+        if dev == "cuda":
+            return f"✦ Enable CUDA FP16 Acceleration ({name})"
+        if dev == "dml":
+            return "✦ Enable DirectML GPU Acceleration"
+        return "✦ Enable GPU / Neural Hardware Acceleration"
     if dev == "mps" or (sys.platform == "darwin" and dev in ("coreml", "cpu")):
         return f"★ 启用 Apple M芯片硬件加速 ({name})" if "Apple" in name else "★ 启用 Apple Silicon Metal / CoreML 加速"
     if dev == "coreml":
@@ -500,6 +518,7 @@ def launch_nebula_glass_studio(
     screenshot_out_path: Optional[str] = None,
     single_instance: bool = True,
     ipc_server_name: str = "SC_Astra_NebulaGlass_Studio_v4",
+    lang: Optional[str] = None,
 ) -> int:
     """
     Launch the NebulaGlass Studio PyQt6 Workstation (`initial_tab`: 0=BXT, 1=SXT, 2=NXT, 3=1-Click Pipeline).
@@ -558,6 +577,11 @@ def launch_nebula_glass_studio(
             self._hist_before: Optional[np.ndarray] = None
             self._hist_after: Optional[np.ndarray] = None
             self._theme = "obsidian"
+            self._lang = "zh"
+
+        def set_language(self, lang: str) -> None:
+            self._lang = "en" if lang == "en" else "zh"
+            self.update()
 
         def set_histograms(
             self,
@@ -584,7 +608,7 @@ def launch_nebula_glass_studio(
             if self._hist_before is None:
                 p.setPen(QColor("#64748b"))
                 p.setFont(QFont("Microsoft YaHei UI", 8))
-                p.drawText(r, Qt.AlignmentFlag.AlignCenter, "MTF 直方图待命")
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, tr(self._lang, "MTF 直方图待命", "Log MTF Histogram"))
                 return
 
             def _draw_curve(h_arr: np.ndarray, line_hex: str, fill_top_hex: str) -> None:
@@ -629,7 +653,10 @@ def launch_nebula_glass_studio(
 
             p.setPen(QColor("#94a3b8"))
             p.setFont(QFont("Microsoft YaHei UI", 7, QFont.Weight.Bold))
-            lbl = "MTF 对数直方图 (绿: AI后)" if self._hist_after is not None else "MTF 对数直方图 (原片)"
+            if self._hist_after is not None:
+                lbl = tr(self._lang, "MTF 对数直方图 (绿: AI后)", "Log MTF Histogram (Green: AI)")
+            else:
+                lbl = tr(self._lang, "MTF 对数直方图 (原片)", "Log MTF Histogram (Input)")
             p.drawText(r.adjusted(7, 3, -6, 0), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, lbl)
 
     class SplitCompareViewport(QWidget):
@@ -657,6 +684,11 @@ def launch_nebula_glass_studio(
             self._dragging_loupe: bool = False
             self._theme: str = "obsidian"
             self._stage_caption: str = ""
+            self._lang: str = "zh"
+
+        def set_language(self, lang: str) -> None:
+            self._lang = "en" if lang == "en" else "zh"
+            self.update()
 
         def set_theme(self, theme: str) -> None:
             self._theme = theme
@@ -789,7 +821,11 @@ def launch_nebula_glass_studio(
                 p.drawText(
                     img_r,
                     Qt.AlignmentFlag.AlignCenter,
-                    "🌌 尚未加载深空 FITS 图像\n\n请在 Siril 1.4 中打开 .fit 图像后点击上方「刷新图像」\n或直接点击右上角「打开本地 .FIT」进行独立预览测试",
+                    tr(
+                        self._lang,
+                        "🌌 尚未加载深空 FITS 图像\n\n请在 Siril 1.4 中打开 .fit 图像后点击上方「刷新图像」\n或直接点击右上角「打开本地 .FIT」进行独立预览测试",
+                        "🌌 No Deep-Sky FITS Image Loaded\n\nOpen a .fit image in Siril 1.4 and click 'Sync Siril' above,\nor click 'Open .FIT' at top-right for standalone preview & processing",
+                    ),
                 )
                 return
 
@@ -833,21 +869,24 @@ def launch_nebula_glass_studio(
                 p.drawLine(QPointF(split_x + 10.5, hy), QPointF(split_x + 6, hy + 4.5))
 
                 # Floating corner badges (BEFORE / AFTER)
-                b1 = QRectF(img_r.left() + 10, img_r.top() + 10, 124, 24)
+                b1 = QRectF(img_r.left() + 10, img_r.top() + 10, 128, 24)
                 p.fillRect(b1, QColor(9, 13, 22, 208))
                 p.setPen(QPen(QColor("#475569"), 1.0))
                 p.drawRect(b1)
                 p.setPen(QColor("#e2e8f0"))
                 p.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
-                p.drawText(b1, Qt.AlignmentFlag.AlignCenter, "‹ 原始输入 BEFORE")
+                p.drawText(b1, Qt.AlignmentFlag.AlignCenter, tr(self._lang, "‹ 原始输入 BEFORE", "‹ BEFORE (Input)"))
 
-                b2 = QRectF(img_r.right() - 172, img_r.top() + 10, 162, 24)
+                b2 = QRectF(img_r.right() - 176, img_r.top() + 10, 166, 24)
                 p.fillRect(b2, QColor(6, 40, 34, 220) if self._theme != "night_red" else QColor(48, 10, 18, 225))
                 after_col = "#00e676" if self._theme != "night_red" else "#ff8fa0"
                 p.setPen(QPen(QColor(after_col), 1.0))
                 p.drawRect(b2)
                 p.setPen(QColor(after_col))
-                txt_after = f"AI 预览 ({self._stage_caption}) ›" if self._stage_caption else "AI 处理后 AFTER ›"
+                if self._lang == "en":
+                    txt_after = f"AFTER ({self._stage_caption}) ›" if self._stage_caption else "AFTER (AI Result) ›"
+                else:
+                    txt_after = f"AI 预览 ({self._stage_caption}) ›" if self._stage_caption else "AI 处理后 AFTER ›"
                 p.drawText(b2, Qt.AlignmentFlag.AlignCenter, txt_after)
 
             # Outer subtle frame border
@@ -899,11 +938,19 @@ def launch_nebula_glass_studio(
                     p.fillRect(QRectF(r_l1.x(), r_l1.y(), box_sz, 18), QColor(8, 12, 20, 215))
                     p.setPen(QColor("#cbd5e1"))
                     p.setFont(QFont("Microsoft YaHei UI", 7, QFont.Weight.Bold))
-                    p.drawText(QRectF(r_l1.x() + 4, r_l1.y(), box_sz - 8, 18), Qt.AlignmentFlag.AlignVCenter, "3× 原片像素")
+                    p.drawText(
+                        QRectF(r_l1.x() + 4, r_l1.y(), box_sz - 8, 18),
+                        Qt.AlignmentFlag.AlignVCenter,
+                        tr(self._lang, "3× 原片像素", "3× Input Pixels"),
+                    )
 
                     p.fillRect(QRectF(r_l2.x(), r_l2.y(), box_sz, 18), QColor(6, 36, 28, 220))
                     p.setPen(QColor("#69f0ae" if self._theme != "night_red" else "#ff8fa0"))
-                    p.drawText(QRectF(r_l2.x() + 4, r_l2.y(), box_sz - 8, 18), Qt.AlignmentFlag.AlignVCenter, "3× AI 处理后")
+                    p.drawText(
+                        QRectF(r_l2.x() + 4, r_l2.y(), box_sz - 8, 18),
+                        Qt.AlignmentFlag.AlignVCenter,
+                        tr(self._lang, "3× AI 处理后", "3× AI Result"),
+                    )
                 else:
                     ix1 = img_r.right() - box_sz - margin
                     iy = img_r.bottom() - box_sz - margin
@@ -914,14 +961,23 @@ def launch_nebula_glass_studio(
                     p.fillRect(QRectF(r_l1.x(), r_l1.y(), box_sz, 18), QColor(8, 12, 20, 215))
                     p.setPen(QColor(accent_hex))
                     p.setFont(QFont("Microsoft YaHei UI", 7, QFont.Weight.Bold))
-                    p.drawText(QRectF(r_l1.x() + 4, r_l1.y(), box_sz - 8, 18), Qt.AlignmentFlag.AlignVCenter, "3× 像素放大镜 (点击移动)")
+                    p.drawText(
+                        QRectF(r_l1.x() + 4, r_l1.y(), box_sz - 8, 18),
+                        Qt.AlignmentFlag.AlignVCenter,
+                        tr(self._lang, "3× 像素放大镜 (点击移动)", "3× Pixel Loupe (Click)"),
+                    )
 
     class PresetChipBar(QWidget):
         """Modern 1-click pill chip selector arranged in a clean responsive multi-row grid."""
 
         chip_clicked = pyqtSignal(str)
 
-        def __init__(self, chip_specs: List[Tuple[str, str]], cols: int = 3, parent: Optional[QWidget] = None) -> None:
+        def __init__(
+            self,
+            chip_specs: List[Tuple[str, ...]],
+            cols: int = 3,
+            parent: Optional[QWidget] = None,
+        ) -> None:
             super().__init__(parent)
             lay = QGridLayout(self)
             lay.setContentsMargins(0, 2, 0, 0)
@@ -930,21 +986,39 @@ def launch_nebula_glass_studio(
             self._group = QButtonGroup(self)
             self._group.setExclusive(True)
             self._buttons: Dict[str, QPushButton] = {}
+            self._labels: Dict[str, Tuple[str, str]] = {}
+            self._lang = "zh"
 
-            for idx_c, (short_lbl, full_preset_key) in enumerate(chip_specs):
-                btn = QPushButton(short_lbl)
+            for idx_c, spec in enumerate(chip_specs):
+                if len(spec) >= 3:
+                    zh_lbl, en_lbl, full_preset_key = spec[0], spec[1], spec[2]
+                else:
+                    zh_lbl, en_lbl, full_preset_key = spec[0], spec[0], spec[1]
+                btn = QPushButton(zh_lbl)
                 btn.setObjectName("PresetChip")
                 btn.setCheckable(True)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn.clicked.connect(lambda _checked=False, k=full_preset_key: self.chip_clicked.emit(k))
+                btn.clicked.connect(
+                    lambda _checked=False, k=full_preset_key: self.chip_clicked.emit(
+                        localized_preset_label(k, self._lang)
+                    )
+                )
                 self._group.addButton(btn)
                 self._buttons[full_preset_key] = btn
+                self._labels[full_preset_key] = (zh_lbl, en_lbl)
                 lay.addWidget(btn, idx_c // cols, idx_c % cols)
 
+        def set_language(self, lang: str) -> None:
+            self._lang = "en" if lang == "en" else "zh"
+            for k, btn in self._buttons.items():
+                zh_l, en_l = self._labels[k]
+                btn.setText(en_l if self._lang == "en" else zh_l)
+
         def sync_active_key(self, full_preset_key: str) -> None:
+            canon = canonical_preset_key(full_preset_key)
             self._group.setExclusive(False)
             for k, b in self._buttons.items():
-                b.setChecked(k == full_preset_key)
+                b.setChecked(k == canon)
             self._group.setExclusive(True)
 
     class StudioPipelineWorker(QThread):
@@ -1094,9 +1168,10 @@ def launch_nebula_glass_studio(
     class NebulaGlassStudioWindow(QMainWindow):
         """Flagship 2-Column Split-Screen Astronomical AI Studio Workstation for Siril 1.4.x."""
 
-        def __init__(self, siril: Any, start_tab: int = 3) -> None:
+        def __init__(self, siril: Any, start_tab: int = 3, initial_lang: str = "zh") -> None:
             super().__init__()
             self.siril = siril
+            self._lang: str = "en" if initial_lang == "en" else "zh"
             self._theme_cycle = ["obsidian", "night_red", "daylight"]
             self._theme_idx = 0
             if siril is not None and not mod_bxt.detect_siril_dark_theme(siril):
@@ -1179,6 +1254,7 @@ def launch_nebula_glass_studio(
             self.val_dim = QLabel("--")
             self.val_gain = QLabel("--")
             self.val_noise = QLabel("--")
+            self._tele_key_labels: List[QLabel] = []
             for col_i, (k_txt, v_lbl) in enumerate(
                 [
                     ("传感器 & 量子效率", self.val_cam),
@@ -1190,6 +1266,7 @@ def launch_nebula_glass_studio(
                 kl = QLabel(k_txt)
                 kl.setObjectName("MetricKey")
                 v_lbl.setObjectName("MetricVal")
+                self._tele_key_labels.append(kl)
                 tele_grid.addWidget(kl, 0, col_i)
                 tele_grid.addWidget(v_lbl, 1, col_i)
             hdr_lay.addLayout(tele_grid, 3)
@@ -1198,20 +1275,20 @@ def launch_nebula_glass_studio(
             self.hist_spark = HistogramSparkWidget()
             hdr_lay.addWidget(self.hist_spark)
 
-            # Utility Buttons (Reload Siril / Open Local FITS / Cycle Studio Theme)
+            # Utility Buttons (Reload Siril / Open Local FITS / Language Toggle / Cycle Studio Theme)
             util_col = QVBoxLayout()
             util_col.setSpacing(5)
             u_top = QHBoxLayout()
             u_top.setSpacing(5)
             self.btn_reload = QPushButton("↻ 刷新 Siril")
-            self.btn_reload.setToolTip("重新从 Siril 当前活动视口读取 FITS 图像与星点信息")
             self.btn_open_fits = QPushButton("＋ 打开 .FIT")
-            self.btn_open_fits.setToolTip("独立加载本地 .fit / .fits 文件进行对比测试")
+            self.btn_lang = QPushButton("🌐 EN")
+            self.btn_lang.setCursor(Qt.CursorShape.PointingHandCursor)
             u_top.addWidget(self.btn_reload)
             u_top.addWidget(self.btn_open_fits)
+            u_top.addWidget(self.btn_lang)
 
             self.btn_theme = QPushButton("✦ 主题: 深空黑曜石")
-            self.btn_theme.setToolTip("一键切换：深空黑曜石 / 暗夜红光护眼 / 极简星光白")
             util_col.addLayout(u_top)
             util_col.addWidget(self.btn_theme)
             hdr_lay.addLayout(util_col)
@@ -1257,6 +1334,7 @@ def launch_nebula_glass_studio(
             left_col.addWidget(nav_frame)
 
             # Stacked Tool Panels inside clean scrollable glass deck
+            self._page_header_labels: List[Tuple[QLabel, QLabel]] = []
             self.stack = QStackedWidget()
             self._build_page_blurx()
             self._build_page_starx()
@@ -1283,9 +1361,9 @@ def launch_nebula_glass_studio(
 
             vp_bar = QHBoxLayout()
             vp_bar.setSpacing(8)
-            vp_title = QLabel("✦ 交互式前后拉帘对比视口 (拖动分隔线对比 • 点击画面移动 3× 放大镜)")
-            vp_title.setObjectName("SectionTitle")
-            vp_bar.addWidget(vp_title)
+            self.lbl_vp_title = QLabel("✦ 交互式前后拉帘对比视口 (拖动分隔线对比 • 点击画面移动 3× 放大镜)")
+            self.lbl_vp_title.setObjectName("SectionTitle")
+            vp_bar.addWidget(self.lbl_vp_title)
             vp_bar.addStretch(1)
 
             self.chk_stf = QCheckBox("Auto-STF 屏幕拉伸")
@@ -1347,6 +1425,7 @@ def launch_nebula_glass_studio(
 
             # Wire global UI events
             self.btn_theme.clicked.connect(self._cycle_theme)
+            self.btn_lang.clicked.connect(self._toggle_language)
             self.btn_reload.clicked.connect(lambda: self._reload_from_siril(initial=False))
             self.btn_open_fits.clicked.connect(self._open_local_fits_dialog)
             self.chk_stf.toggled.connect(self.viewport.set_stf_enabled)
@@ -1360,11 +1439,24 @@ def launch_nebula_glass_studio(
             self.btn_apply.clicked.connect(self._on_apply_clicked)
             self.btn_close.clicked.connect(self.close)
 
+            self._apply_language()
             self._apply_current_theme()
             self._switch_tab(start_tab)
 
             if standalone_fits_path and Path(standalone_fits_path).is_file():
                 self._load_standalone_fits(standalone_fits_path)
+                if start_tab == 4:
+                    p_dir = Path(standalone_fits_path).parent
+                    self.batch_in_edit.setText(str(p_dir))
+                    self.batch_out_edit.setText(str(p_dir / "sc_astra_out"))
+                    self._rebuild_batch_table()
+            elif standalone_fits_path and Path(standalone_fits_path).is_dir():
+                p_dir = Path(standalone_fits_path)
+                self.batch_in_edit.setText(str(p_dir))
+                self.batch_out_edit.setText(str(p_dir / "sc_astra_out"))
+                self._rebuild_batch_table()
+                if self._batch_files:
+                    self._load_standalone_fits(str(self._batch_files[0]))
             elif self.siril is not None:
                 self._reload_from_siril(initial=True)
             else:
@@ -1396,6 +1488,7 @@ def launch_nebula_glass_studio(
             d_lbl = QLabel(desc)
             d_lbl.setObjectName("StudioSub")
             d_lbl.setWordWrap(True)
+            self._page_header_labels.append((h_lbl, d_lbl))
             c_lay.addWidget(h_lbl)
             c_lay.addWidget(d_lbl)
             c_lay.addWidget(chips)
@@ -1405,7 +1498,7 @@ def launch_nebula_glass_studio(
                 lay.addWidget(extra_card)
 
             # Update GPU checkbox & compact overly wide labels so left scroll pane fits 545px cleanly
-            gpu_lbl = get_accelerator_checkbox_label()
+            gpu_lbl = get_accelerator_checkbox_label(self._lang)
             if hasattr(inner_panel, "chk_use_gpu"):
                 inner_panel.chk_use_gpu.setText(gpu_lbl)
                 inner_panel.chk_use_gpu.toggled.connect(self._refresh_hud_labels)
@@ -1437,28 +1530,31 @@ def launch_nebula_glass_studio(
             rlay.setSpacing(5)
 
             hdr_row = QHBoxLayout()
-            t_lbl = QLabel("✦ 全通道反卷积参考设定值 (窄带 Ha/OIII/SII + 宽带 L/R/G/B/RGB)")
-            t_lbl.setObjectName("SectionTitle")
-            toggle_btn = QPushButton("收起 ▴")
-            toggle_btn.setFixedWidth(64)
-            toggle_btn.setStyleSheet("padding: 2px 6px; font-size: 11px;")
-            hdr_row.addWidget(t_lbl, 1)
-            hdr_row.addWidget(toggle_btn)
+            self.lbl_ref_title = QLabel("✦ 全通道反卷积参考设定值 (窄带 Ha/OIII/SII + 宽带 L/R/G/B/RGB)")
+            self.lbl_ref_title.setObjectName("SectionTitle")
+            self.btn_ref_toggle = QPushButton("收起 ▴")
+            self.btn_ref_toggle.setFixedWidth(68)
+            self.btn_ref_toggle.setStyleSheet("padding: 2px 6px; font-size: 11px;")
+            hdr_row.addWidget(self.lbl_ref_title, 1)
+            hdr_row.addWidget(self.btn_ref_toggle)
             rlay.addLayout(hdr_row)
 
-            table_body = QWidget()
-            grid = QGridLayout(table_body)
+            self._ref_table_body = QWidget()
+            grid = QGridLayout(self._ref_table_body)
             grid.setContentsMargins(0, 2, 0, 0)
             grid.setHorizontalSpacing(6)
             grid.setVerticalSpacing(3)
 
             col_headers = ["通道 / 类型", "Stars", "Halos", "Nonstel", "策略要点", "套用"]
+            self._ref_col_labels: List[QLabel] = []
             for ci, ch_txt in enumerate(col_headers):
                 hl = QLabel(ch_txt)
                 hl.setObjectName("MetricKey")
                 hl.setStyleSheet("font-weight: 700;")
+                self._ref_col_labels.append(hl)
                 grid.addWidget(hl, 0, ci)
 
+            self._ref_row_widgets: List[Tuple[QLabel, QLabel, QLabel, QPushButton]] = []
             guide_rows = getattr(mod_bxt, "CHANNEL_REFERENCE_GUIDE", [])
             for ri, (band_key, ch_label, v_star, v_halo, v_neb, note_txt, preset_title) in enumerate(guide_rows, start=1):
                 fg, bg = filter_accent_colors(band_key, theme="obsidian")
@@ -1481,12 +1577,13 @@ def launch_nebula_glass_studio(
                 nt_lbl.setStyleSheet("font-size:10px;")
 
                 apply_b = QPushButton("载入")
-                apply_b.setFixedWidth(44)
+                apply_b.setFixedWidth(48)
                 apply_b.setCursor(Qt.CursorShape.PointingHandCursor)
                 apply_b.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 700;")
                 apply_b.clicked.connect(
-                    lambda _c=False, pt=preset_title: self.bxt_panel.preset_combo.setCurrentText(pt)
+                    lambda _c=False, pt=preset_title: self._select_combo_preset(self.bxt_panel.preset_combo, pt)
                 )
+                self._ref_row_widgets.append((pill, s_lbl, nt_lbl, apply_b))
 
                 grid.addWidget(pill, ri, 0)
                 grid.addWidget(s_lbl, ri, 1)
@@ -1495,14 +1592,17 @@ def launch_nebula_glass_studio(
                 grid.addWidget(nt_lbl, ri, 4)
                 grid.addWidget(apply_b, ri, 5)
 
-            rlay.addWidget(table_body)
+            rlay.addWidget(self._ref_table_body)
 
             def _toggle_ref() -> None:
-                vis = not table_body.isVisible()
-                table_body.setVisible(vis)
-                toggle_btn.setText("收起 ▴" if vis else "展开 ▾")
+                vis = not self._ref_table_body.isVisible()
+                self._ref_table_body.setVisible(vis)
+                if self._lang == "en":
+                    self.btn_ref_toggle.setText("Hide ▴" if vis else "Show ▾")
+                else:
+                    self.btn_ref_toggle.setText("收起 ▴" if vis else "展开 ▾")
 
-            toggle_btn.clicked.connect(_toggle_ref)
+            self.btn_ref_toggle.clicked.connect(_toggle_ref)
             return ref_card
 
         def _build_page_blurx(self) -> None:
@@ -1510,17 +1610,17 @@ def launch_nebula_glass_studio(
             self.bxt_panel = bxt_qt["BlurXConfigPanel"]()
             self.bxt_chips = PresetChipBar(
                 [
-                    ("通用均衡(0.22)", "通用均衡默认 (Universal Balanced — 窄带/宽带通用)"),
-                    ("Ha 尘埃(0.32)", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
-                    ("OIII 消晕(0.45)", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
-                    ("SII 护弱(0.20)", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
-                    ("L 明度(0.25)", "宽带 L 明度主力精修 (Luminance High-Detail)"),
-                    ("R 红通(0.20)", "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)"),
-                    ("G 绿基(0.20)", "宽带 G 绿通道星径基准 (Green 530nm Reference)"),
-                    ("B 蓝消边(0.28)", "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"),
-                    ("RGB 星系(0.20)", "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"),
-                    ("RGB 反射云(0.18)", "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)"),
-                    ("仅修圆/LRGB彩", "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)"),
+                    ("通用均衡(0.22)", "Universal (0.22)", "通用均衡默认 (Universal Balanced — 窄带/宽带通用)"),
+                    ("Ha 尘埃(0.32)", "Ha Pillars (0.32)", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
+                    ("OIII 消晕(0.45)", "OIII Halo (0.45)", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
+                    ("SII 护弱(0.20)", "SII Safe (0.20)", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
+                    ("L 明度(0.25)", "L Detail (0.25)", "宽带 L 明度主力精修 (Luminance High-Detail)"),
+                    ("R 红通(0.20)", "R 640nm (0.20)", "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)"),
+                    ("G 绿基(0.20)", "G 532nm (0.20)", "宽带 G 绿通道星径基准 (Green 530nm Reference)"),
+                    ("B 蓝消边(0.28)", "B Fringe (0.28)", "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"),
+                    ("RGB 星系(0.20)", "RGB Galaxy (0.20)", "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"),
+                    ("RGB 反射云(0.18)", "RGB IFN (0.18)", "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)"),
+                    ("仅修圆/LRGB彩", "Correct Only", "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)"),
                 ],
                 cols=3,
             )
@@ -1545,9 +1645,9 @@ def launch_nebula_glass_studio(
             self.sxt_panel = sxt_qt["StarXConfigPanel"]()
             self.sxt_chips = PresetChipBar(
                 [
-                    ("线性无损剥星", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
-                    ("OIII 大光晕剥离", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
-                    ("非线性反滤色", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
+                    ("线性无损剥星", "Linear Flux I-N", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
+                    ("OIII 大光晕剥离", "OIII Giant Halo", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
+                    ("非线性反滤色", "Stretched Unscreen", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
                 ],
                 cols=3,
             )
@@ -1570,10 +1670,10 @@ def launch_nebula_glass_studio(
             self.nxt_panel = nxt_qt["NoiseXConfigPanel"]()
             self.nxt_chips = PresetChipBar(
                 [
-                    ("Ha 标准净底", "ASI294MM Gain120 Ha 标准降噪"),
-                    ("OIII/SII 护弱壳", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
-                    ("SHO 合成精修", "SHO/HOO 合成图降噪"),
-                    ("轻柔细节优先", "轻柔细节优先 (Gentle Detail First)"),
+                    ("Ha 标准净底", "Ha Standard (0.90)", "ASI294MM Gain120 Ha 标准降噪"),
+                    ("OIII/SII 护弱壳", "OIII/SII Faint Shell", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
+                    ("SHO 合成精修", "SHO/HOO Palette", "SHO/HOO 合成图降噪"),
+                    ("轻柔细节优先", "Gentle Detail-First", "轻柔细节优先 (Gentle Detail First)"),
                 ],
                 cols=2,
             )
@@ -1605,22 +1705,22 @@ def launch_nebula_glass_studio(
             wf_lay.setContentsMargins(12, 10, 12, 10)
             wf_lay.setSpacing(7)
 
-            wt = QLabel("▶ 一键窄带黄金流水线 (1-Click Narrowband Studio Pipeline)")
-            wt.setObjectName("SectionTitle")
-            wd = QLabel("按最佳天体物理顺序自动串联：先反卷积修圆星点 → 无损剥离并导出独立星点层 → 纯星云深度净底降噪。")
-            wd.setObjectName("StudioSub")
-            wd.setWordWrap(True)
-            wf_lay.addWidget(wt)
-            wf_lay.addWidget(wd)
+            self.lbl_wf_title = QLabel("▶ 一键窄带黄金流水线 (1-Click Narrowband Studio Pipeline)")
+            self.lbl_wf_title.setObjectName("SectionTitle")
+            self.lbl_wf_desc = QLabel("按最佳天体物理顺序自动串联：先反卷积修圆星点 → 无损剥离并导出独立星点层 → 纯星云深度净底降噪。")
+            self.lbl_wf_desc.setObjectName("StudioSub")
+            self.lbl_wf_desc.setWordWrap(True)
+            wf_lay.addWidget(self.lbl_wf_title)
+            wf_lay.addWidget(self.lbl_wf_desc)
 
             self.pipe_chips = PresetChipBar(
                 [
-                    ("通用均衡保星", "通用全场景均衡流水线 (Universal Balanced: BXT → NXT 保星)"),
-                    ("通用去星全流程", "通用全场景去星流水线 (Universal Starless: BXT → SXT → NXT)"),
-                    ("Ha 黄金全流程", "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"),
-                    ("OIII 消晕全流程", "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"),
-                    ("SII 弱光全流程", "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"),
-                    ("RGB/L 星系保星", "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)"),
+                    ("通用均衡保星", "Universal Keep-Stars", "通用全场景均衡流水线 (Universal Balanced: BXT → NXT 保星)"),
+                    ("通用去星全流程", "Universal Starless", "通用全场景去星流水线 (Universal Starless: BXT → SXT → NXT)"),
+                    ("Ha 黄金全流程", "Ha Golden Full", "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"),
+                    ("OIII 消晕全流程", "OIII Halo-Clean", "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"),
+                    ("SII 弱光全流程", "SII Low-SNR Safe", "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"),
+                    ("RGB/L 星系保星", "RGB/L Galaxy", "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)"),
                 ],
                 cols=3,
             )
@@ -1654,6 +1754,7 @@ def launch_nebula_glass_studio(
             self.lbl_pipe_nxt = QLabel("")
             self.lbl_pipe_nxt.setObjectName("MetricVal")
 
+            self._pipe_edit_btns: List[QPushButton] = []
             for idx_node, (chk, sum_lbl, jump_idx) in enumerate(
                 [
                     (self.chk_pipe_bxt, self.lbl_pipe_bxt, 0),
@@ -1669,8 +1770,9 @@ def launch_nebula_glass_studio(
                 top_r = QHBoxLayout()
                 chk.setStyleSheet("font-weight: 700; font-size: 12px;")
                 edit_btn = QPushButton("精调参数 ▸")
-                edit_btn.setFixedWidth(86)
+                edit_btn.setFixedWidth(92)
                 edit_btn.clicked.connect(lambda _c=False, j=jump_idx: self._switch_tab(j))
+                self._pipe_edit_btns.append(edit_btn)
                 top_r.addWidget(chk, 1)
                 top_r.addWidget(edit_btn)
                 sum_lbl.setWordWrap(True)
@@ -1701,39 +1803,41 @@ def launch_nebula_glass_studio(
             io_lay.setContentsMargins(12, 10, 12, 10)
             io_lay.setSpacing(6)
 
-            bt = QLabel("▤ 批量文件后缀路由工作台 (Suffix-Routed & Universal Batch Mode)")
-            bt.setObjectName("SectionTitle")
-            bd = QLabel("扫描文件夹或多文件批量处理：支持按文件尾部后缀 (*_Ha / *_OIII / *_SII / *_L / *_R / *_G / *_B) 自动分配通道参数，未匹配后缀自动采用「通用均衡默认」。")
-            bd.setObjectName("StudioSub")
-            bd.setWordWrap(True)
-            io_lay.addWidget(bt)
-            io_lay.addWidget(bd)
+            self.lbl_batch_title = QLabel("▤ 批量文件后缀路由工作台 (Suffix-Routed & Universal Batch Mode)")
+            self.lbl_batch_title.setObjectName("SectionTitle")
+            self.lbl_batch_desc = QLabel("扫描文件夹或多文件批量处理：支持按文件尾部后缀 (*_Ha / *_OIII / *_SII / *_L / *_R / *_G / *_B) 自动分配通道参数，未匹配后缀自动采用「通用均衡默认」。")
+            self.lbl_batch_desc.setObjectName("StudioSub")
+            self.lbl_batch_desc.setWordWrap(True)
+            io_lay.addWidget(self.lbl_batch_title)
+            io_lay.addWidget(self.lbl_batch_desc)
 
             in_row = QHBoxLayout()
             self.batch_in_edit = QLineEdit()
             self.batch_in_edit.setPlaceholderText("选择待批处理的 FITS 文件夹或多文件...")
-            btn_pick_dir = QPushButton("选择目录")
-            btn_pick_files = QPushButton("选多文件")
+            self.btn_batch_pick_dir = QPushButton("选择目录")
+            self.btn_batch_pick_files = QPushButton("选多文件")
             in_row.addWidget(self.batch_in_edit, 1)
-            in_row.addWidget(btn_pick_dir)
-            in_row.addWidget(btn_pick_files)
+            in_row.addWidget(self.btn_batch_pick_dir)
+            in_row.addWidget(self.btn_batch_pick_files)
             io_lay.addLayout(in_row)
 
             out_row = QHBoxLayout()
-            out_row.addWidget(QLabel("输出目录:"))
+            self.lbl_batch_out = QLabel("输出目录:")
+            out_row.addWidget(self.lbl_batch_out)
             self.batch_out_edit = QLineEdit()
             self.batch_out_edit.setPlaceholderText("默认输出到 <输入目录>/sc_astra_out")
-            btn_pick_out = QPushButton("浏览")
+            self.btn_batch_pick_out = QPushButton("浏览")
             out_row.addWidget(self.batch_out_edit, 1)
-            out_row.addWidget(btn_pick_out)
+            out_row.addWidget(self.btn_batch_pick_out)
             io_lay.addLayout(out_row)
 
             ext_row = QHBoxLayout()
-            ext_row.addWidget(QLabel("文件扩展名:"))
+            self.lbl_batch_ext = QLabel("文件扩展名:")
+            ext_row.addWidget(self.lbl_batch_ext)
             self.batch_ext_edit = QLineEdit(".fit, .fits, .fts")
             ext_row.addWidget(self.batch_ext_edit, 1)
-            btn_rescan = QPushButton("↻ 扫描队列")
-            ext_row.addWidget(btn_rescan)
+            self.btn_batch_rescan = QPushButton("↻ 扫描队列")
+            ext_row.addWidget(self.btn_batch_rescan)
             io_lay.addLayout(ext_row)
             lay.addWidget(io_card)
 
@@ -1749,14 +1853,16 @@ def launch_nebula_glass_studio(
             rule_lay.addWidget(self.chk_batch_by_suffix)
 
             suf_row = QHBoxLayout()
-            suf_row.addWidget(QLabel("自定义后缀补充:"))
+            self.lbl_batch_suf = QLabel("自定义后缀补充:")
+            suf_row.addWidget(self.lbl_batch_suf)
             self.batch_suffix_edit = QLineEdit()
             self.batch_suffix_edit.setPlaceholderText("可选，如: _h=Ha, _o=OIII, _s=SII, _lum=L")
             suf_row.addWidget(self.batch_suffix_edit, 1)
             rule_lay.addLayout(suf_row)
 
             st_row = QHBoxLayout()
-            st_row.addWidget(QLabel("执行模块:"))
+            self.lbl_batch_stages = QLabel("执行模块:")
+            st_row.addWidget(self.lbl_batch_stages)
             self.chk_batch_bxt = QCheckBox("BlurX 反卷积")
             self.chk_batch_bxt.setChecked(True)
             self.chk_batch_sxt = QCheckBox("StarX 去星(导星层)")
@@ -1792,10 +1898,10 @@ def launch_nebula_glass_studio(
             tbl_lay.addWidget(self.batch_table)
             lay.addWidget(tbl_card, 1)
 
-            btn_pick_dir.clicked.connect(self._on_batch_pick_dir)
-            btn_pick_files.clicked.connect(self._on_batch_pick_files)
-            btn_pick_out.clicked.connect(self._on_batch_pick_out_dir)
-            btn_rescan.clicked.connect(self._rebuild_batch_table)
+            self.btn_batch_pick_dir.clicked.connect(self._on_batch_pick_dir)
+            self.btn_batch_pick_files.clicked.connect(self._on_batch_pick_files)
+            self.btn_batch_pick_out.clicked.connect(self._on_batch_pick_out_dir)
+            self.btn_batch_rescan.clicked.connect(self._rebuild_batch_table)
             self.chk_batch_by_suffix.toggled.connect(self._rebuild_batch_table)
             self.batch_suffix_edit.textChanged.connect(self._rebuild_batch_table)
             self.chk_batch_bxt.toggled.connect(self._rebuild_batch_table)
@@ -1843,7 +1949,13 @@ def launch_nebula_glass_studio(
             if not self._batch_files:
                 self._batch_jobs = []
                 self.batch_table.setRowCount(0)
-                self.lbl_batch_summary.setText("✦ 批量队列 (0 个文件) — 请先选择输入文件夹或多个 .FIT 文件")
+                self.lbl_batch_summary.setText(
+                    tr(
+                        self._lang,
+                        "✦ 批量队列 (0 个文件) — 请先选择输入文件夹或多个 .FIT 文件",
+                        "✦ Batch Queue (0 files) — Select an input folder or multiple .FIT files above",
+                    )
+                )
                 return
 
             out_txt = self.batch_out_edit.text().strip()
@@ -1872,19 +1984,23 @@ def launch_nebula_glass_studio(
             for r_i, jb in enumerate(self._batch_jobs):
                 it_name = QTableWidgetItem(jb.input_path.name)
                 it_name.setFlags(it_name.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                it_suf = QTableWidgetItem(jb.matched_suffix)
+                suf_disp = jb.matched_suffix
+                if self._lang == "en" and not suf_disp.isascii():
+                    suf_disp = "Uniform UI" if "统一" in suf_disp else "Default (None)"
+                it_suf = QTableWidgetItem(suf_disp)
                 it_suf.setFlags(it_suf.flags() & ~Qt.ItemFlag.ItemIsEditable)
 
                 ch_combo = QComboBox()
                 for ck in BATCH_CHANNEL_CHOICES:
                     ch_combo.addItem(ck)
                 ch_combo.setCurrentText(jb.channel_key)
-                ch_combo.setToolTip(BATCH_CHANNEL_LABELS.get(jb.channel_key, ""))
+                if self._lang != "en":
+                    ch_combo.setToolTip(BATCH_CHANNEL_LABELS.get(jb.channel_key, ""))
                 ch_combo.currentTextChanged.connect(
                     lambda new_ch, row_idx=r_i: self._on_batch_row_channel_overridden(row_idx, new_ch)
                 )
 
-                it_st = QTableWidgetItem("待处理")
+                it_st = QTableWidgetItem(tr(self._lang, "待处理", "Pending"))
                 it_st.setFlags(it_st.flags() & ~Qt.ItemFlag.ItemIsEditable)
 
                 self.batch_table.setItem(r_i, 0, it_name)
@@ -1893,7 +2009,11 @@ def launch_nebula_glass_studio(
                 self.batch_table.setItem(r_i, 3, it_st)
 
             self.lbl_batch_summary.setText(
-                f"✦ 批量队列 ({len(self._batch_jobs)} 个文件 → {out_dir.name}/) • 可手动调整单文件通道"
+                tr(
+                    self._lang,
+                    f"✦ 批量队列 ({len(self._batch_jobs)} 个文件 → {out_dir.name}/) • 可手动调整单文件通道",
+                    f"✦ Batch Queue ({len(self._batch_jobs)} files → {out_dir.name}/) • Override any row channel below",
+                )
             )
 
         def _on_batch_row_channel_overridden(self, row_idx: int, new_channel: str) -> None:
@@ -1909,8 +2029,422 @@ def launch_nebula_glass_studio(
                 jb.nxt_params = nxt_p
 
         # -----------------------------------------------------------------
-        # Theme, Navigation & HUD Telemetry
+        # Theme, Language (i18n), Navigation & HUD Telemetry
         # -----------------------------------------------------------------
+        def _select_combo_preset(self, combo: QComboBox, preset_key_or_text: str) -> None:
+            canon = canonical_preset_key(preset_key_or_text)
+            disp = localized_preset_label(canon, self._lang)
+            if combo.findText(disp) >= 0:
+                combo.setCurrentText(disp)
+            elif combo.findText(canon) >= 0:
+                combo.setCurrentText(canon)
+
+        def _localize_preset_combo(self, combo: QComboBox) -> None:
+            cur_canon = canonical_preset_key(combo.currentText())
+            with QSignalBlocker(combo):
+                for i in range(combo.count()):
+                    canon = combo.itemData(i, Qt.ItemDataRole.UserRole)
+                    if not canon:
+                        canon = canonical_preset_key(combo.itemText(i))
+                        combo.setItemData(i, canon, Qt.ItemDataRole.UserRole)
+                    combo.setItemText(i, localized_preset_label(str(canon), self._lang))
+                disp = localized_preset_label(cur_canon, self._lang)
+                idx_t = combo.findText(disp)
+                if idx_t >= 0:
+                    combo.setCurrentIndex(idx_t)
+
+        def _toggle_language(self) -> None:
+            self._lang = "zh" if self._lang == "en" else "en"
+            save_language_preference(self._lang)
+            self._apply_language()
+
+        def _apply_language(self) -> None:
+            from PyQt6.QtWidgets import QGroupBox
+
+            lg = self._lang
+            self.setWindowTitle(
+                tr(
+                    lg,
+                    "SC_Astra v4 — NebulaGlass 深空窄带 AI 工作台 (Siril 1.4 • Windows CUDA & Mac M-Series)",
+                    "SC_Astra v4 — NebulaGlass Astrophotography AI Studio (Siril 1.4 • Windows CUDA & Apple Silicon)",
+                )
+            )
+            self.lbl_sub.setText(
+                tr(
+                    lg,
+                    "NebulaGlass Studio • ASI294MM Pro 窄带专调 • 40万切片 v4 • CUDA / Mac M芯片 MPS",
+                    "NebulaGlass Studio • Narrowband & LRGB • 400k-Tile v4 • CUDA & Apple Metal",
+                )
+            )
+
+            tele_keys = (
+                ["SENSOR & QE", "FRAME & STATE", "GAIN & BINNING", "SKY NOISE σ"]
+                if lg == "en"
+                else ["传感器 & 量子效率", "画幅 & 数据态", "增益 & 曝光堆栈", "背景噪声 σ"]
+            )
+            for kl, ktxt in zip(self._tele_key_labels, tele_keys):
+                kl.setText(ktxt)
+
+            self.hist_spark.set_language(lg)
+            self.viewport.set_language(lg)
+
+            self.btn_reload.setText(tr(lg, "↻ 刷新 Siril", "↻ Sync Siril"))
+            self.btn_reload.setToolTip(
+                tr(
+                    lg,
+                    "重新从 Siril 当前活动视口读取 FITS 图像与星点信息",
+                    "Reload active FITS image and star list from Siril viewport",
+                )
+            )
+            self.btn_open_fits.setText(tr(lg, "＋ 打开 .FIT", "＋ Open .FIT"))
+            self.btn_open_fits.setToolTip(
+                tr(
+                    lg,
+                    "独立加载本地 .fit / .fits 文件进行对比测试",
+                    "Open a local .fit / .fits file for standalone preview & processing",
+                )
+            )
+            self.btn_lang.setText("🌐 中文" if lg == "en" else "🌐 EN")
+            self.btn_lang.setToolTip(
+                "Switch UI language to Simplified Chinese (切换为简体中文)"
+                if lg == "en"
+                else "一键切换界面语言为英文 (Switch UI to English)"
+            )
+            self.btn_theme.setToolTip(
+                tr(
+                    lg,
+                    "一键切换：深空黑曜石 / 暗夜红光护眼 / 极简星光白",
+                    "Cycle studio theme: Deep Obsidian / Night-Vision Red / Starlight White",
+                )
+            )
+
+            # 5 Navigation Rail Buttons
+            nav_txts = (
+                ["✦ BlurX", "★ StarX", "◆ NoiseX", "▶ Pipeline", "▤ Batch"]
+                if lg == "en"
+                else ["✦ BlurX", "★ StarX", "◆ NoiseX", "▶ 单图流水线", "▤ 批量处理"]
+            )
+            for b, nt in zip(self.nav_btns, nav_txts):
+                b.setText(nt)
+
+            # Viewport Header & Bottom Controls
+            self.lbl_vp_title.setText(
+                tr(
+                    lg,
+                    "✦ 交互式前后拉帘对比视口 (拖动分隔线对比 • 点击画面移动 3× 放大镜)",
+                    "✦ Split-Curtain Viewport (Drag Divider • Click Canvas to Move 3× Loupe)",
+                )
+            )
+            self.chk_stf.setText(tr(lg, "Auto-STF 屏幕拉伸", "Auto-STF Stretch"))
+            self.chk_stf.setToolTip(
+                tr(
+                    lg,
+                    "仅用于屏幕可视化暗弱线性星云，绝不改动底层 32-bit FITS 线性像素值",
+                    "Non-destructive screen stretch for faint linear FITS visualization (never alters 32-bit FITS data)",
+                )
+            )
+            self.chk_loupe.setText(tr(lg, "3× 双联放大镜", "3× Twin Loupe"))
+            self.btn_blink.setText(tr(lg, "按住看原片 (Blink)", "Hold to Blink Input"))
+            self.btn_blink.setToolTip(
+                tr(
+                    lg,
+                    "按住鼠标瞬间切换全屏原始输入，松开恢复前后对比 (Blink Compare)",
+                    "Press and hold to view full-frame original input; release to restore Before/After split",
+                )
+            )
+
+            self.btn_reset.setText(tr(lg, "↺ 恢复原图", "↺ Reset Preview"))
+            self.btn_cancel.setText(tr(lg, "■ 中止", "■ Cancel"))
+            self.chk_auto_close.setText(tr(lg, "应用后关闭", "Close After Apply"))
+            self.chk_auto_close.setToolTip(
+                tr(
+                    lg,
+                    "勾选后，全图应用完成并写回 Siril 时自动关闭本窗口并释放脚本进程；取消勾选可在全图完成后留在窗口内拉帘对比。",
+                    "Automatically close this window and release the Siril script pipe once full-image processing finishes.",
+                )
+            )
+            self.btn_close.setText(tr(lg, "关闭", "Close"))
+            if self.progress_bar.value() == 0:
+                self.progress_bar.setFormat(tr(lg, "就绪 • SC_Astra v4 Ready", "Ready • SC_Astra v4 AI Engine"))
+
+            # Page Headers (BlurX / StarX / NoiseX)
+            page_texts = [
+                (
+                    tr(
+                        lg,
+                        "✦ BlurXTerminator v4 — 窄带 & 宽带 LRGB 空间可变 PSF 反卷积",
+                        "✦ BlurXTerminator v4 — Spatially-Variant Narrowband & LRGB Deconvolution",
+                    ),
+                    tr(
+                        lg,
+                        "逐网格拟合椭圆 Moffat PSF；窄带分波段消晕提锐，宽带 RGB 自动对齐三通道星径消除紫蓝边并保护恒星色温。",
+                        "Fits a 3×3 spatial elliptical Moffat PSF field; suppresses narrowband OIII halos and aligns RGB polychromatic star FWHM to eliminate blue fringes.",
+                    ),
+                ),
+                (
+                    tr(
+                        lg,
+                        "★ StarXTerminator v4 — 欧空局 Gaia 监督无损去星与星芒剥离",
+                        "★ StarXTerminator v4 — Gaia-Supervised Flux-Conserving Star Removal",
+                    ),
+                    tr(
+                        lg,
+                        "多尺度空洞卷积大感受野剥离亮星晕与十字星芒，94.7% 完整保留紧凑星系核与 HII 电离亮结。",
+                        "Multi-scale dilated receptive field removes bloated halos & diffraction spikes while retaining 94.7% of compact galaxy cores and HII emission knots.",
+                    ),
+                ),
+                (
+                    tr(
+                        lg,
+                        "◆ NoiseXTerminator v4 — IMX492 物理建模与 Drizzle 相关噪点净除",
+                        "◆ NoiseXTerminator v4 — IMX492 Sensor Physics & Drizzle Correlated Denoiser",
+                    ),
+                    tr(
+                        lg,
+                        "专攻 2× Drizzle 配准橘皮相关噪声与 ASI294MM Pro RTS 随机电报热噪点，保留天鹅绒级背景与锐利暗丝。",
+                        "Eliminates 2× Drizzle correlated mottled noise and ASI294MM Pro RTS warm pixels while preserving faint OIII/SII outer shells and natural sky grain.",
+                    ),
+                ),
+            ]
+            for (hl, dl), (ht, dt_txt) in zip(self._page_header_labels, page_texts):
+                hl.setText(ht)
+                dl.setText(dt_txt)
+
+            # Preset Chip Bars & Combo Boxes
+            for chips in (self.bxt_chips, self.sxt_chips, self.nxt_chips, self.pipe_chips):
+                chips.set_language(lg)
+            for combo in (
+                self.bxt_panel.preset_combo,
+                self.sxt_panel.preset_combo,
+                self.nxt_panel.preset_combo,
+                self.wf_combo,
+            ):
+                self._localize_preset_combo(combo)
+
+            # 11-Row Deconvolution Reference Card
+            self.lbl_ref_title.setText(
+                tr(
+                    lg,
+                    "✦ 全通道反卷积参考设定值 (窄带 Ha/OIII/SII + 宽带 L/R/G/B/RGB)",
+                    "✦ Per-Channel Deconvolution Reference (Narrowband + LRGB)",
+                )
+            )
+            vis_ref = not self._ref_table_body.isHidden()
+            self.btn_ref_toggle.setText(
+                ("Hide ▴" if vis_ref else "Show ▾") if lg == "en" else ("收起 ▴" if vis_ref else "展开 ▾")
+            )
+            ref_cols = (
+                ["Channel", "Stars", "Halos", "Nonstel", "Recommended Strategy", "Preset"]
+                if lg == "en"
+                else ["通道 / 类型", "Stars", "Halos", "Nonstel", "策略要点", "套用"]
+            )
+            for cl, ctxt in zip(self._ref_col_labels, ref_cols):
+                cl.setText(ctxt)
+            rows_src = CHANNEL_REFERENCE_GUIDE_EN if lg == "en" else getattr(mod_bxt, "CHANNEL_REFERENCE_GUIDE", [])
+            for (pill, s_lbl, nt_lbl, apply_b), row_t in zip(self._ref_row_widgets, rows_src):
+                pill.setText(f"● {row_t[1]}")
+                s_lbl.setText(row_t[2])
+                nt_lbl.setText(row_t[5])
+                apply_b.setText("Load" if lg == "en" else "载入")
+
+            # Inner Sub-Panel 1: BlurXConfigPanel
+            gpu_lbl = get_accelerator_checkbox_label(lg)
+            bxt_gbs = self.bxt_panel.findChildren(QGroupBox)
+            if len(bxt_gbs) >= 4:
+                bxt_gbs[0].setTitle(tr(lg, "✦ 窄带与宽带反卷积预设", "✦ Deconvolution Channel Presets"))
+                bxt_gbs[1].setTitle(tr(lg, "✦ 恒星 PSF 与星晕控制", "✦ Stellar PSF & Halo Control"))
+                bxt_gbs[2].setTitle(tr(lg, "✦ 全场空间 PSF 建模与星云细节反卷积", "✦ Spatial PSF Field & Nonstellar Detail"))
+                bxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling & Hardware Engine"))
+                p_lbls = bxt_gbs[0].findChildren(QLabel)
+                if p_lbls:
+                    p_lbls[0].setText(tr(lg, "快速预设:", "Preset:"))
+            self.bxt_panel.auto_preset_btn.setText(tr(lg, "✨ 按滤镜推荐", "✨ Auto-Match"))
+            self.bxt_panel.chk_correct_only.setText(
+                tr(
+                    lg,
+                    "仅修正边缘彗差与导星拖线，不额外缩星 (Correct Only)",
+                    "Correct Only — Round Coma & Guiding Elongation Without Shrinking",
+                )
+            )
+            self.bxt_panel.row_sharpen_stars.label.setText(tr(lg, "星点锐化收紧 (Sharpen Stars):", "Sharpen Stars (FWHM):"))
+            self.bxt_panel.row_adjust_halos.label.setText(tr(lg, "窄带星晕调节 (Adjust Halos):", "Adjust Star Halos:"))
+            self.bxt_panel.chk_auto_psf.setText(tr(lg, "自动全场 3×3 网格 PSF 探测", "Auto Spatial 3×3 Moffat PSF"))
+            self.bxt_panel.chk_dark_ringing.setText(tr(lg, "熊猫眼暗环抑制保护", "Dark Ringing Guard"))
+            self.bxt_panel.chk_rgb_align.setText(
+                tr(
+                    lg,
+                    "宽带 RGB 三通道星径自动对齐消色边 (以最锐通道 FWHM 消除蓝紫星边)",
+                    "RGB Polychromatic Star-FWHM Alignment (Eliminate Blue/Violet Fringes)",
+                )
+            )
+            self.bxt_panel.row_manual_fwhm.label.setText(tr(lg, "手动 PSF 直径 (Manual FWHM):", "Manual PSF FWHM (px):"))
+            self.bxt_panel.row_sharpen_nonstellar.label.setText(
+                tr(lg, "星云结构锐化 (Nonstellar):", "Sharpen Nonstellar Detail:")
+            )
+            self.bxt_panel.chk_use_gpu.setText(gpu_lbl)
+
+            # Inner Sub-Panel 2: StarXConfigPanel
+            sxt_gbs = self.sxt_panel.findChildren(QGroupBox)
+            if len(sxt_gbs) >= 4:
+                sxt_gbs[0].setTitle(tr(lg, "✦ 无损星点剥离预设", "✦ Star Removal Presets"))
+                sxt_gbs[1].setTitle(tr(lg, "✦ 星点层无损导出与通量分解方程", "✦ Star Layer Export & Flux Conservation"))
+                sxt_gbs[2].setTitle(tr(lg, "✦ 大光晕上下文与电离结节保护", "✦ Giant Halo Context & HII Knot Protection"))
+                sxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling & Hardware Engine"))
+                sp_lbls = sxt_gbs[0].findChildren(QLabel)
+                if sp_lbls:
+                    sp_lbls[0].setText(tr(lg, "快速预设:", "Preset:"))
+                st_lbls = sxt_gbs[1].findChildren(QLabel)
+                if st_lbls:
+                    st_lbls[0].setText(tr(lg, "星点保存路径:", "Star Layer Path:"))
+            self.sxt_panel.auto_preset_btn.setText(tr(lg, "✨ 按状态推荐", "✨ Auto-Match"))
+            self.sxt_panel.chk_generate_stars.setText(
+                tr(
+                    lg,
+                    "生成并自动保存独立星点 FITS 文件 (stars_<stem>.fit)",
+                    "Generate & Save Extracted Star Layer FITS (stars_<stem>.fit)",
+                )
+            )
+            ph = self.sxt_panel.stars_path_edit.placeholderText()
+            if "自动保存" in ph or "Auto-saved" in ph:
+                self.sxt_panel.stars_path_edit.setPlaceholderText(
+                    tr(lg, "自动保存至工作目录: stars_<stem>.fit", "Auto-saved to working folder: stars_<stem>.fit")
+                )
+            self.sxt_panel.browse_stars_btn.setText(tr(lg, "浏览...", "Browse..."))
+            self.sxt_panel.chk_unscreen.setText(
+                tr(
+                    lg,
+                    "非线性反滤色去星 (Unscreen Stars — 仅用于已拉伸图；线性图请保持关闭)",
+                    "Unscreen Stars (Stretched Images Only — Keep OFF for Linear Flux I - N)",
+                )
+            )
+            self.sxt_panel.chk_large_overlap.setText(
+                tr(
+                    lg,
+                    "大重叠 128px + 64px 宏观背景上下文 (完整剥离 OIII 大光晕)",
+                    "Large Overlap 128px + 64px Macro Context (Clean Giant OIII Halos)",
+                )
+            )
+            self.sxt_panel.row_protect_hii.label.setText(tr(lg, "电离结节保护 (HII Knots):", "Protect HII Knots & Cores:"))
+            self.sxt_panel.chk_use_gpu.setText(gpu_lbl)
+
+            # Inner Sub-Panel 3: NoiseXConfigPanel
+            nxt_gbs = self.nxt_panel.findChildren(QGroupBox)
+            if len(nxt_gbs) >= 4:
+                nxt_gbs[0].setTitle(tr(lg, "✦ 传感器物理感知降噪预设", "✦ Sensor-Aware Denoise Presets"))
+                nxt_gbs[1].setTitle(tr(lg, "✦ 散粒噪声抑制与极弱暗部纹理保护", "✦ Noise Suppression & Faint Detail Protection"))
+                nxt_gbs[2].setTitle(tr(lg, "✦ IMX492 窄带物理先验与热噪点清理", "✦ IMX492 Sensor Physics & RTS Pre-Filter"))
+                nxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling & Hardware Engine"))
+                np_lbls = nxt_gbs[0].findChildren(QLabel)
+                if np_lbls:
+                    np_lbls[0].setText(tr(lg, "快速预设:", "Preset:"))
+                nf_lbls = nxt_gbs[2].findChildren(QLabel)
+                if nf_lbls:
+                    nf_lbls[0].setText(tr(lg, "滤镜量子效率模型:", "Filter QE Profile:"))
+            self.nxt_panel.auto_preset_btn.setText(tr(lg, "✨ 按滤镜推荐", "✨ Auto-Match"))
+            self.nxt_panel.row_denoise.label.setText(tr(lg, "降噪强度 (Denoise Strength):", "Denoise Strength:"))
+            self.nxt_panel.row_detail.label.setText(tr(lg, "暗部微结构保护 (Detail):", "Faint Detail Preservation:"))
+            self.nxt_panel.chk_rts_clean.setText(
+                tr(
+                    lg,
+                    "启用 ASI294MM Pro (IMX492) RTS 随机电报暖噪点预清理",
+                    "Enable ASI294MM Pro (IMX492) RTS Warm-Pixel Pre-Filter",
+                )
+            )
+            self.nxt_panel.chk_use_gpu.setText(gpu_lbl)
+
+            # Tab 3: Pipeline Page
+            self.lbl_wf_title.setText(
+                tr(
+                    lg,
+                    "▶ 一键深空黄金流水线 (1-Click Studio Pipeline)",
+                    "▶ 1-Click Astrophotography Golden Pipeline",
+                )
+            )
+            self.lbl_wf_desc.setText(
+                tr(
+                    lg,
+                    "按最佳天体物理顺序自动串联：先反卷积修圆星点 → 无损剥离并导出独立星点层 → 纯星云深度净底降噪。",
+                    "Executes stages in optimal astrophysical order: PSF Deconvolution → Flux-Conserving Star Separation → Starless Nebula Physics Denoising.",
+                )
+            )
+            self.wf_auto_btn.setText(tr(lg, "★ 智能匹配滤镜", "★ Auto-Match"))
+            self.chk_pipe_bxt.setText(
+                tr(
+                    lg,
+                    "① BlurXTerminator — 全视场椭圆 PSF 反卷积与星点修圆",
+                    "① BlurXTerminator — Spatial Elliptical PSF Deconvolution",
+                )
+            )
+            self.chk_pipe_sxt.setText(
+                tr(
+                    lg,
+                    "② StarXTerminator — 无损剥离针尖星点并保存 stars_<文件名>.fit",
+                    "② StarXTerminator — Flux-Conserving Star Removal & Save Star Layer",
+                )
+            )
+            self.chk_pipe_nxt.setText(
+                tr(
+                    lg,
+                    "③ NoiseXTerminator — 对纯净无星深空星云执行深度物理降噪",
+                    "③ NoiseXTerminator — Sensor-Physics Deep Nebula Denoising",
+                )
+            )
+            for eb in self._pipe_edit_btns:
+                eb.setText(tr(lg, "精调参数 ▸", "Configure ▸"))
+
+            # Tab 4: Batch Page
+            self.lbl_batch_title.setText(
+                tr(
+                    lg,
+                    "▤ 批量文件后缀路由工作台 (Suffix-Routed & Universal Batch Mode)",
+                    "▤ Suffix-Routed & Universal Multi-File Batch Processor",
+                )
+            )
+            self.lbl_batch_desc.setText(
+                tr(
+                    lg,
+                    "扫描文件夹或多文件批量处理：支持按文件尾部后缀 (*_Ha / *_OIII / *_SII / *_L / *_R / *_G / *_B) 自动分配通道参数，未匹配后缀自动采用「通用均衡默认」。",
+                    "Batch-process folders or multiple FITS stacks: routes trailing suffixes (*_Ha / *_OIII / *_SII / *_L / *_R / *_G / *_B) to per-channel profiles, falling back to Universal Balanced.",
+                )
+            )
+            self.batch_in_edit.setPlaceholderText(
+                tr(lg, "选择待批处理的 FITS 文件夹或多文件...", "Select input FITS folder or multiple .fit/.fits files...")
+            )
+            self.btn_batch_pick_dir.setText(tr(lg, "选择目录", "Folder..."))
+            self.btn_batch_pick_files.setText(tr(lg, "选多文件", "Files..."))
+            self.lbl_batch_out.setText(tr(lg, "输出目录:", "Output Dir:"))
+            self.batch_out_edit.setPlaceholderText(
+                tr(lg, "默认输出到 <输入目录>/sc_astra_out", "Default: <input_folder>/sc_astra_out")
+            )
+            self.btn_batch_pick_out.setText(tr(lg, "浏览", "Browse"))
+            self.lbl_batch_ext.setText(tr(lg, "文件扩展名:", "Extensions:"))
+            self.btn_batch_rescan.setText(tr(lg, "↻ 扫描队列", "↻ Scan Queue"))
+            self.chk_batch_by_suffix.setText(
+                tr(
+                    lg,
+                    "按文件后缀自动匹配通道策略 (未匹配走「通用均衡」，关闭则统一用当前参数)",
+                    "Auto-route by filename suffix (Unmatched → Universal; OFF → uniform UI)",
+                )
+            )
+            self.lbl_batch_suf.setText(tr(lg, "自定义后缀补充:", "Custom Suffixes:"))
+            self.batch_suffix_edit.setPlaceholderText(
+                tr(lg, "可选，如: _h=Ha, _o=OIII, _s=SII, _lum=L", "Optional, e.g.: _h=Ha, _o=OIII, _s=SII, _lum=L")
+            )
+            self.lbl_batch_stages.setText(tr(lg, "执行模块:", "Stages:"))
+            self.chk_batch_bxt.setText(tr(lg, "BlurX 反卷积", "BlurX Deconv"))
+            self.chk_batch_sxt.setText(tr(lg, "StarX 去星(导星层)", "StarX (+Stars)"))
+            self.chk_batch_nxt.setText(tr(lg, "NoiseX 降噪", "NoiseX Denoise"))
+            self.batch_table.setHorizontalHeaderLabels(
+                ["File Name", "Matched Suffix", "Channel Profile", "Status"]
+                if lg == "en"
+                else ["文件名", "后缀识别", "应用通道策略", "状态"]
+            )
+            self._rebuild_batch_table()
+
+            self._update_pipeline_cards()
+            self._apply_current_theme()
+            self._switch_tab(self.stack.currentIndex())
+
         @property
         def current_theme(self) -> str:
             return self._theme_cycle[self._theme_idx]
@@ -1919,12 +2453,19 @@ def launch_nebula_glass_studio(
             th = self.current_theme
             self.setStyleSheet(build_nebula_glass_stylesheet(th))
             self.viewport.set_theme(th)
-            labels = {
-                "obsidian": "✦ 主题: 深空黑曜石",
-                "night_red": "● 主题: 暗夜红光护眼",
-                "daylight": "☀ 主题: 极简星光白",
-            }
-            self.btn_theme.setText(labels.get(th, "✦ 主题"))
+            if self._lang == "en":
+                labels = {
+                    "obsidian": "✦ Theme: Deep Obsidian",
+                    "night_red": "● Theme: Night-Vision Red",
+                    "daylight": "☀ Theme: Starlight White",
+                }
+            else:
+                labels = {
+                    "obsidian": "✦ 主题: 深空黑曜石",
+                    "night_red": "● 主题: 暗夜红光护眼",
+                    "daylight": "☀ 主题: 极简星光白",
+                }
+            self.btn_theme.setText(labels.get(th, "✦ Theme"))
             self._refresh_hud_labels()
 
         def _cycle_theme(self) -> None:
@@ -1936,21 +2477,22 @@ def launch_nebula_glass_studio(
             self.stack.setCurrentIndex(idx)
             for i, b in enumerate(self.nav_btns):
                 b.setChecked(i == idx)
+            lg = self._lang
             if idx == 0:
-                self.btn_preview.setText("✦ 预览 BlurX 拉帘对比")
-                self.btn_apply.setText("▶ 应用 BlurX 到全图")
+                self.btn_preview.setText(tr(lg, "✦ 预览 BlurX 拉帘对比", "✦ Preview BlurX ROI"))
+                self.btn_apply.setText(tr(lg, "▶ 应用 BlurX 到全图", "▶ Apply BlurX to Image"))
             elif idx == 1:
-                self.btn_preview.setText("★ 预览 StarX 去星对比")
-                self.btn_apply.setText("▶ 应用 StarX 到全图")
+                self.btn_preview.setText(tr(lg, "★ 预览 StarX 去星对比", "★ Preview StarX ROI"))
+                self.btn_apply.setText(tr(lg, "▶ 应用 StarX 到全图", "▶ Apply StarX to Image"))
             elif idx == 2:
-                self.btn_preview.setText("◆ 预览 NoiseX 降噪对比")
-                self.btn_apply.setText("▶ 应用 NoiseX 到全图")
+                self.btn_preview.setText(tr(lg, "◆ 预览 NoiseX 降噪对比", "◆ Preview NoiseX ROI"))
+                self.btn_apply.setText(tr(lg, "▶ 应用 NoiseX 到全图", "▶ Apply NoiseX to Image"))
             elif idx == 3:
-                self.btn_preview.setText("✦ 预览全流程拉帘对比")
-                self.btn_apply.setText("▶ 一键执行全流程")
+                self.btn_preview.setText(tr(lg, "✦ 预览全流程拉帘对比", "✦ Preview Full Pipeline"))
+                self.btn_apply.setText(tr(lg, "▶ 一键执行全流程", "▶ Run Full Pipeline"))
             else:
-                self.btn_preview.setText("↻ 重新扫描目录队列")
-                self.btn_apply.setText("▶ 开始批量处理队列")
+                self.btn_preview.setText(tr(lg, "↻ 重新扫描目录队列", "↻ Rescan Batch Queue"))
+                self.btn_apply.setText(tr(lg, "▶ 开始批量处理队列", "▶ Start Batch Queue"))
 
         def _refresh_hud_labels(self) -> None:
             use_gpu = self.bxt_panel.chk_use_gpu.isChecked()
@@ -1967,11 +2509,11 @@ def launch_nebula_glass_studio(
 
             ctx = self.fits_ctx
             if ctx is None:
-                self.lbl_filter_pill.setText("未加载 FITS")
+                self.lbl_filter_pill.setText(tr(self._lang, "未加载 FITS", "NO FITS LOADED"))
                 self.lbl_filter_pill.setStyleSheet(
                     "background:#1e293b; color:#94a3b8; border-radius:6px; padding:3px 9px; font-weight:700;"
                 )
-                self.val_cam.setText("等待图像...")
+                self.val_cam.setText(tr(self._lang, "等待图像...", "Awaiting FITS..."))
                 self.val_dim.setText("--")
                 self.val_gain.setText("--")
                 self.val_noise.setText("--")
@@ -1981,7 +2523,9 @@ def launch_nebula_glass_studio(
             disp_band = getattr(ctx, "channel_band", ctx.filter_name) or ctx.filter_name
             fg, bg = filter_accent_colors(disp_band, theme=self.current_theme)
             if disp_band in ("Universal", "Broadband"):
-                self.lbl_filter_pill.setText(f"● 通用图像 ({ctx.channels}ch)")
+                self.lbl_filter_pill.setText(
+                    tr(self._lang, f"● 通用图像 ({ctx.channels}ch)", f"● Universal ({ctx.channels}ch)")
+                )
             elif disp_band in ("RGB", "SHO", "HOO"):
                 self.lbl_filter_pill.setText(f"● {disp_band} ({ctx.channels}ch)")
             else:
@@ -2009,27 +2553,33 @@ def launch_nebula_glass_studio(
             if self.fits_ctx is not None:
                 chosen = panel.apply_recommended_for_context(self.fits_ctx)
                 self._update_pipeline_cards()
-                self.progress_bar.setFormat(f"✨ 已智能匹配滤镜预设: {chosen}")
+                self.progress_bar.setFormat(
+                    tr(self._lang, f"✨ 已智能匹配滤镜预设: {chosen}", f"✨ Auto-matched filter preset: {chosen}")
+                )
 
         def _on_workflow_preset_changed(self, title: str) -> None:
-            wf = mod_suite.SUITE_WORKFLOW_PRESETS.get(title)
+            canon = canonical_preset_key(title)
+            wf = mod_suite.SUITE_WORKFLOW_PRESETS.get(canon)
             if not wf:
                 return
-            self.pipe_chips.sync_active_key(title)
+            self.pipe_chips.sync_active_key(canon)
             self.chk_pipe_bxt.setChecked(bool(wf["run_bxt"]))
             self.chk_pipe_sxt.setChecked(bool(wf["run_sxt"]))
             self.chk_pipe_nxt.setChecked(bool(wf["run_nxt"]))
-            self.bxt_panel.preset_combo.setCurrentText(wf["bxt_preset"])
-            self.sxt_panel.preset_combo.setCurrentText(wf["sxt_preset"])
-            self.nxt_panel.preset_combo.setCurrentText(wf["nxt_preset"])
+            self._select_combo_preset(self.bxt_panel.preset_combo, wf["bxt_preset"])
+            self._select_combo_preset(self.sxt_panel.preset_combo, wf["sxt_preset"])
+            self._select_combo_preset(self.nxt_panel.preset_combo, wf["nxt_preset"])
             self._update_pipeline_cards()
 
         def _apply_recommended_workflow(self) -> None:
             if self.fits_ctx is not None:
                 rec = mod_suite.recommend_suite_workflow_for_context(self.fits_ctx)
-                self.wf_combo.setCurrentText(rec)
+                self._select_combo_preset(self.wf_combo, rec)
                 self._on_workflow_preset_changed(rec)
-                self.progress_bar.setFormat(f"✨ 已匹配窄带流水线: {rec}")
+                disp = localized_preset_label(rec, self._lang)
+                self.progress_bar.setFormat(
+                    tr(self._lang, f"✨ 已匹配流水线: {disp}", f"✨ Auto-matched pipeline: {disp}")
+                )
 
         # -----------------------------------------------------------------
         # FITS Loading (Siril Live Shared Memory + Standalone Desktop FITS)
@@ -2084,12 +2634,18 @@ def launch_nebula_glass_studio(
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat("Siril FITS 图像已同步 • 可点击「极速预览对比」拖动拉帘检视细节")
+            self.progress_bar.setFormat(
+                tr(
+                    self._lang,
+                    "Siril FITS 图像已同步 • 可点击「极速预览对比」拖动拉帘检视细节",
+                    "Siril FITS image synced • Click 'Preview ROI' to inspect Before/After split curtain",
+                )
+            )
 
         def _open_local_fits_dialog(self) -> None:
             fp, _ = QFileDialog.getOpenFileName(
                 self,
-                "打开深空 FITS 图像 (.fit / .fits)",
+                tr(self._lang, "打开深空 FITS 图像 (.fit / .fits)", "Open Deep-Sky FITS Image (.fit / .fits)"),
                 str(Path.home()),
                 "FITS Astronomical Images (*.fit *.fits *.fts);;All Files (*)",
             )
@@ -2116,7 +2672,9 @@ def launch_nebula_glass_studio(
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(f"已加载本地 FITS: {Path(fp).name}")
+            self.progress_bar.setFormat(
+                tr(self._lang, f"已加载本地 FITS: {Path(fp).name}", f"Loaded local FITS: {Path(fp).name}")
+            )
 
         # -----------------------------------------------------------------
         # ROI Split-Screen Preview & Full-Frame Siril Execution
@@ -2152,11 +2710,27 @@ def launch_nebula_glass_studio(
                 self._rebuild_batch_table()
                 return
             if self.orig_pixels is None:
-                QMessageBox.warning(self, "尚未加载图像", "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。")
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "尚未加载图像", "No FITS Image Loaded"),
+                    tr(
+                        self._lang,
+                        "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。",
+                        "Please open a .fit image in Siril first or click 'Open .FIT'.",
+                    ),
+                )
                 return
             stages = self._active_stages()
             if not stages:
-                QMessageBox.warning(self, "未选择模块", "请至少勾选一个处理阶段 (BlurX / StarX / NoiseX)。")
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "未选择模块", "No Processing Stage Selected"),
+                    tr(
+                        self._lang,
+                        "请至少勾选一个处理阶段 (BlurX / StarX / NoiseX)。",
+                        "Please select at least one stage (BlurX / StarX / NoiseX).",
+                    ),
+                )
                 return
 
             ref_view = self.viewport_pixels if self.viewport_pixels is not None else self.orig_pixels
@@ -2178,7 +2752,13 @@ def launch_nebula_glass_studio(
             self._set_busy(True)
             tag = " → ".join(s_name.upper() for s_name in stages)
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(f"正在计算选区拉帘预览 [{tag}] ({w}×{h})...")
+            self.progress_bar.setFormat(
+                tr(
+                    self._lang,
+                    f"正在计算选区拉帘预览 [{tag}] ({w}×{h})...",
+                    f"Computing split-curtain ROI preview [{tag}] ({w}×{h})...",
+                )
+            )
 
             self._worker = StudioPipelineWorker(
                 stages=stages,
@@ -2213,7 +2793,9 @@ def launch_nebula_glass_studio(
             self._refresh_hud_labels()
             if not silent:
                 self.progress_bar.setValue(0)
-                self.progress_bar.setFormat("已恢复预览前原始图像")
+                self.progress_bar.setFormat(
+                    tr(self._lang, "已恢复预览前原始图像", "Original image restored")
+                )
 
         def _on_apply_clicked(self) -> None:
             if self.stack.currentIndex() == 4:
@@ -2246,32 +2828,53 @@ def launch_nebula_glass_studio(
                 self.preview_active = True
                 self._roi_preview_dirty = False
                 self.btn_reset.setEnabled(False)
-                self.viewport.set_images(self._before_pipeline_snapshot, self.orig_pixels, stage_caption="全图已完成")
+                self.viewport.set_images(
+                    self._before_pipeline_snapshot,
+                    self.orig_pixels,
+                    stage_caption=tr(self._lang, "全图已完成", "Full Image"),
+                )
                 self._refresh_hud_labels()
                 self.progress_bar.setValue(100)
                 if self.siril is None and self.filename:
-                    # Offer optional save in standalone mode
-                    self.progress_bar.setFormat(f"✦ 全图处理完成 ({dt:.2f}s) • 左右拖动右侧拉帘对比前后效果")
+                    self.progress_bar.setFormat(
+                        tr(
+                            self._lang,
+                            f"✦ 全图处理完成 ({dt:.2f}s) • 左右拖动右侧拉帘对比前后效果",
+                            f"✦ Full-image processing complete ({dt:.2f}s) • Drag the split curtain on the right to compare",
+                        )
+                    )
                 else:
                     try:
                         self.siril.reset_progress()
                         self.siril.log(
-                            f"[SC_Astra] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。",
+                            tr(
+                                self._lang,
+                                f"[SC_Astra] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。",
+                                f"[SC_Astra] Full-image processing complete ({dt:.2f}s) — committed to Siril with Ctrl+Z undo state.",
+                            ),
                             mod_bxt.s.LogColor.GREEN if getattr(mod_bxt, "s", None) is not None else None,
                         )
                     except Exception:
                         try:
-                            self.siril.log(f"[SC_Astra] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。")
+                            self.siril.log(f"[SC_Astra] Processing complete ({dt:.2f}s) — committed to Siril.")
                         except Exception:
                             pass
                     if self.chk_auto_close.isChecked():
                         self.progress_bar.setFormat(
-                            f"✦ 全图处理完成 ({dt:.2f}s) • 已写入 Siril (Ctrl+Z 可撤销)，窗口自动关闭中..."
+                            tr(
+                                self._lang,
+                                f"✦ 全图处理完成 ({dt:.2f}s) • 已写入 Siril (Ctrl+Z 可撤销)，窗口自动关闭中...",
+                                f"✦ Full-image complete ({dt:.2f}s) • Committed to Siril (Ctrl+Z undo ready), closing window...",
+                            )
                         )
                         QTimer.singleShot(450, self.close)
                     else:
                         self.progress_bar.setFormat(
-                            f"✦ 全图处理完成 ({dt:.2f}s) • 已写入 Siril 并建立 Ctrl+Z 撤销点"
+                            tr(
+                                self._lang,
+                                f"✦ 全图处理完成 ({dt:.2f}s) • 已写入 Siril 并建立 Ctrl+Z 撤销点",
+                                f"✦ Full-image complete ({dt:.2f}s) • Committed to Siril (Ctrl+Z undo ready)",
+                            )
                         )
                 return
 
@@ -2311,17 +2914,25 @@ def launch_nebula_glass_studio(
             if self._worker is not None and self._worker.isRunning():
                 self._worker.request_cancel()
                 self.btn_cancel.setEnabled(False)
-                self.progress_bar.setFormat("正在安全中止任务...")
+                self.progress_bar.setFormat(tr(self._lang, "正在安全中止任务...", "Cancelling task safely..."))
             if self._batch_worker is not None and self._batch_worker.isRunning():
                 self._batch_worker.request_cancel()
                 self.btn_cancel.setEnabled(False)
-                self.progress_bar.setFormat("正在安全中止批量队列...")
+                self.progress_bar.setFormat(tr(self._lang, "正在安全中止批量队列...", "Cancelling batch queue..."))
 
         def _start_batch_queue(self) -> None:
             if not self._batch_jobs:
                 self._rebuild_batch_table()
             if not self._batch_jobs:
-                QMessageBox.warning(self, "批量队列为空", "请先选择包含 .fit / .fits 文件的输入目录或多个文件。")
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "批量队列为空", "Batch Queue Empty"),
+                    tr(
+                        self._lang,
+                        "请先选择包含 .fit / .fits 文件的输入目录或多个文件。",
+                        "Please select an input directory or multiple .fit / .fits files first.",
+                    ),
+                )
                 return
             stages = []
             if self.chk_batch_bxt.isChecked():
@@ -2331,17 +2942,31 @@ def launch_nebula_glass_studio(
             if self.chk_batch_nxt.isChecked():
                 stages.append("nxt")
             if not stages:
-                QMessageBox.warning(self, "未选择模块", "请至少勾选一个批处理执行模块 (BlurX / StarX / NoiseX)。")
+                QMessageBox.warning(
+                    self,
+                    tr(self._lang, "未选择模块", "No Stage Selected"),
+                    tr(
+                        self._lang,
+                        "请至少勾选一个批处理执行模块 (BlurX / StarX / NoiseX)。",
+                        "Please enable at least one batch processing stage (BlurX / StarX / NoiseX).",
+                    ),
+                )
                 return
             for r_i, jb in enumerate(self._batch_jobs):
                 jb.stages = tuple(stages)
                 it = self.batch_table.item(r_i, 3)
                 if it is not None:
-                    it.setText("排队中")
+                    it.setText(tr(self._lang, "排队中", "Queued"))
 
             self._set_busy(True)
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(f"开始批量处理 ({len(self._batch_jobs)} 个文件)...")
+            self.progress_bar.setFormat(
+                tr(
+                    self._lang,
+                    f"开始批量处理 ({len(self._batch_jobs)} 个文件)...",
+                    f"Starting batch processing ({len(self._batch_jobs)} files)...",
+                )
+            )
 
             self._batch_worker = BatchQueueWorker(self._batch_jobs, parent=self)
             self._batch_worker.progress.connect(self._on_batch_progress)
@@ -2357,7 +2982,7 @@ def launch_nebula_glass_studio(
             self.progress_bar.setFormat(f"{pct}% — {msg}")
             it = self.batch_table.item(job_idx, 3)
             if it is not None:
-                it.setText("处理中...")
+                it.setText(tr(self._lang, "处理中...", "Running..."))
 
         def _on_batch_file_done(
             self,
@@ -2370,7 +2995,7 @@ def launch_nebula_glass_studio(
             jb: BatchJobItem = job_obj  # type: ignore[assignment]
             it = self.batch_table.item(job_idx, 3)
             if it is not None:
-                it.setText(f"✓ 完成 ({dt:.1f}s)")
+                it.setText(tr(self._lang, f"✓ 完成 ({dt:.1f}s)", f"✓ Done ({dt:.1f}s)"))
             self.viewport.set_images(
                 np.asarray(before_arr),
                 np.asarray(after_arr),
@@ -2382,7 +3007,11 @@ def launch_nebula_glass_studio(
             self.progress_bar.setValue(100)
             out_dir = self._batch_jobs[0].output_path.parent if self._batch_jobs else Path(".")
             self.progress_bar.setFormat(
-                f"✦ 批量处理完成 ({len(results)} 个文件 • {total_dt:.2f}s) → 已输出至 {out_dir}"
+                tr(
+                    self._lang,
+                    f"✦ 批量处理完成 ({len(results)} 个文件 • {total_dt:.2f}s) → 已输出至 {out_dir}",
+                    f"✦ Batch complete ({len(results)} files • {total_dt:.2f}s) → Saved to {out_dir}",
+                )
             )
 
         def _on_worker_progress(self, msg: str, frac: float) -> None:
@@ -2402,7 +3031,7 @@ def launch_nebula_glass_studio(
             self._pipeline_queue.clear()
             self._set_busy(False)
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat("⏹ 已取消处理")
+            self.progress_bar.setFormat(tr(self._lang, "⏹ 已取消处理", "⏹ Processing Cancelled"))
             if self.siril is not None:
                 try:
                     self.siril.reset_progress()
@@ -2413,13 +3042,19 @@ def launch_nebula_glass_studio(
             self._pipeline_queue.clear()
             self._set_busy(False)
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat(f"❌ 运行出错: {err_msg}")
+            self.progress_bar.setFormat(
+                tr(self._lang, f"❌ 运行出错: {err_msg}", f"❌ Error: {err_msg}")
+            )
             if self.siril is not None:
                 try:
                     self.siril.reset_progress()
                 except Exception:
                     pass
-            QMessageBox.critical(self, "NebulaGlass AI 运行错误", f"{err_msg}\n\n{tb_str[:900]}")
+            QMessageBox.critical(
+                self,
+                tr(self._lang, "NebulaGlass AI 运行错误", "NebulaGlass AI Runtime Error"),
+                f"{err_msg}\n\n{tb_str[:900]}",
+            )
 
         def _on_worker_finished(self, result_arr: object, stars_arr: object, _info: dict, dt: float) -> None:
             try:
@@ -2455,7 +3090,11 @@ def launch_nebula_glass_studio(
                     self._refresh_hud_labels()
                     self.progress_bar.setValue(100)
                     self.progress_bar.setFormat(
-                        f"✦ 选区预览完成 ({dt:.2f}s • {w}×{h}) • 请在右侧视口左右拖动分隔线对比前后细节！"
+                        tr(
+                            self._lang,
+                            f"✦ 选区预览完成 ({dt:.2f}s • {w}×{h}) • 请在右侧视口左右拖动分隔线对比前后细节！",
+                            f"✦ ROI Preview Ready ({dt:.2f}s • {w}×{h}) • Drag split curtain to compare!",
+                        )
                     )
                     return
 
@@ -2643,8 +3282,9 @@ def launch_nebula_glass_studio(
             if os.path.isfile(_fp):
                 QFontDatabase.addApplicationFont(_fp)
 
+    active_lang = resolve_initial_language(lang, siril_iface)
     global _ACTIVE_STUDIO_WINDOW
-    win = NebulaGlassStudioWindow(siril=siril_iface, start_tab=initial_tab)
+    win = NebulaGlassStudioWindow(siril=siril_iface, start_tab=initial_tab, initial_lang=active_lang)
     _ACTIVE_STUDIO_WINDOW = win
     if ipc_server is not None:
         win.attach_single_instance_server(ipc_server, ipc_server_name)
@@ -2656,6 +3296,10 @@ def launch_nebula_glass_studio(
     win.activateWindow()
 
     if screenshot_out_path:
+        from PyQt6.QtCore import QEventLoop
+
+        snap_loop = None if created_app else QEventLoop()
+
         def _capture_and_quit() -> None:
             # Populate a live Before/After split preview using the active tab's real neural pipeline!
             if win.orig_pixels is not None:
@@ -2691,7 +3335,11 @@ def launch_nebula_glass_studio(
                 win._refresh_hud_labels()
                 win.progress_bar.setValue(100)
                 win.progress_bar.setFormat(
-                    f"✦ 选区预览完成 ({dt_s:.2f}s • {cap_tag}) • 请在右侧视口左右拖动分隔线对比前后细节！"
+                    tr(
+                        win._lang,
+                        f"✦ 选区预览完成 ({dt_s:.2f}s • {cap_tag}) • 请在右侧视口左右拖动分隔线对比前后细节！",
+                        f"✦ ROI Preview Ready ({dt_s:.2f}s • {cap_tag}) • Drag split curtain to compare!",
+                    )
                 )
                 app.processEvents()
             pix = win.grab()
@@ -2700,8 +3348,13 @@ def launch_nebula_glass_studio(
             win.close()
             if created_app:
                 app.quit()
+            elif snap_loop is not None:
+                snap_loop.quit()
 
         QTimer.singleShot(auto_close_ms or 350, _capture_and_quit)
+        if snap_loop is not None:
+            snap_loop.exec()
+            return 0
     elif auto_close_ms is not None:
         QTimer.singleShot(int(auto_close_ms), win.close)
 

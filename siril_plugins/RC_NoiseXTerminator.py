@@ -572,7 +572,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--input", "-i", type=str, default=None, help="Standalone input FITS path")
     p.add_argument("--output", "-o", type=str, default=None, help="Standalone output FITS path")
     p.add_argument("--apply", action="store_true", help="Run headlessly inside Siril on loaded image")
-    p.add_argument("--gui", action="store_true", help="Force interactive PyQt6 GUI inside Siril")
+    p.add_argument("--gui", action="store_true", help="Force interactive PyQt6 GUI")
+    p.add_argument(
+        "--lang",
+        choices=("auto", "en", "zh"),
+        default="auto",
+        help="UI language: auto (OS/saved preference), en (English), or zh (Chinese)",
+    )
     p.add_argument("--preset", type=str, default=None, help="Preset alias (ha, oiii, sii, sho, gentle)")
     p.add_argument("--denoise", type=float, default=None, help="Denoise strength (0.00 .. 1.00)")
     p.add_argument("--detail", type=float, default=None, help="Detail preservation (0.00 .. 1.00)")
@@ -1002,9 +1008,12 @@ def get_qt_Exports() -> Dict[str, Any]:
                 sig.connect(self._mark_custom_and_emit)
 
         def _on_preset_selected(self, text: str) -> None:
-            if self._applying_preset or text == CUSTOM_PRESET_LABEL:
+            from rc_astro_siril.i18n import canonical_preset_key
+
+            canon = canonical_preset_key(text)
+            if self._applying_preset or canon == CUSTOM_PRESET_LABEL:
                 return
-            cfg = NOISEX_PRESETS.get(text)
+            cfg = NOISEX_PRESETS.get(canon)
             if not cfg:
                 return
             self._applying_preset = True
@@ -1019,14 +1028,21 @@ def get_qt_Exports() -> Dict[str, Any]:
 
         def _mark_custom_and_emit(self, *_: Any) -> None:
             if not self._applying_preset:
+                from rc_astro_siril.i18n import localized_preset_label
+
                 with QSignalBlocker(self.preset_combo):
-                    self.preset_combo.setCurrentText(CUSTOM_PRESET_LABEL)
+                    en_lbl = localized_preset_label(CUSTOM_PRESET_LABEL, "en")
+                    target = en_lbl if self.preset_combo.findText(CUSTOM_PRESET_LABEL) < 0 else CUSTOM_PRESET_LABEL
+                    self.preset_combo.setCurrentText(target)
                 self.params_changed.emit()
 
         def apply_recommended_for_context(self, ctx: Any) -> str:
+            from rc_astro_siril.i18n import localized_preset_label
+
             title = recommend_noisex_preset_for_context(ctx)
-            self.preset_combo.setCurrentText(title)
-            return title
+            disp = title if self.preset_combo.findText(title) >= 0 else localized_preset_label(title, "en")
+            self.preset_combo.setCurrentText(disp)
+            return disp
 
         def get_params(self) -> "NoiseXParams":
             _require_rc_backend()
@@ -1426,7 +1442,11 @@ def get_qt_Exports() -> Dict[str, Any]:
     }
 
 
-def launch_siril_gui(siril: Any, standalone_fits_path: Optional[str] = None) -> int:
+def launch_siril_gui(
+    siril: Any,
+    standalone_fits_path: Optional[str] = None,
+    lang: Optional[str] = None,
+) -> int:
     _require_rc_backend()
     from rc_astro_siril.studio_ui import launch_nebula_glass_studio
 
@@ -1434,6 +1454,7 @@ def launch_siril_gui(siril: Any, standalone_fits_path: Optional[str] = None) -> 
         siril_iface=siril,
         initial_tab=2,
         standalone_fits_path=standalone_fits_path,
+        lang=None if lang in (None, "auto") else lang,
     )
 
 
@@ -1444,7 +1465,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     has_pipe = bool(os.getenv("MY_PIPE") or os.getenv("MY_SOCKET"))
 
     if args.gui and not has_pipe:
-        return launch_siril_gui(None, standalone_fits_path=args.input)
+        return launch_siril_gui(None, standalone_fits_path=args.input, lang=args.lang)
 
     if (args.input or args.output) or not has_pipe:
         if not args.input and not args.output:
@@ -1476,7 +1497,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         if is_headless_run:
             return run_siril_headless(siril, args)
-        return launch_siril_gui(siril)
+        return launch_siril_gui(siril, lang=args.lang)
     finally:
         try:
             siril.disconnect()

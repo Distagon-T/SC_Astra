@@ -1,0 +1,169 @@
+# -*- coding: utf-8 -*-
+"""
+SC_Astra Internationalization (i18n) Engine — Full English (EN) & Chinese (ZH) Support
+======================================================================================
+Provides:
+  - Automatic locale & Siril language detection (defaulting to English on international systems)
+  - Persistent user language preference (`models/.sc_astra_prefs.json`)
+  - Complete bilingual translation tables for NebulaGlass AI Studio v4, embedded tool panels,
+    preset dropdowns, 11-channel deconvolution reference matrix, and Batch queue table.
+"""
+
+from __future__ import annotations
+
+import json
+import locale
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def _prefs_file_path() -> Path:
+    pkg_root = Path(__file__).resolve().parent.parent
+    models_dir = pkg_root / "models"
+    if models_dir.is_dir():
+        return models_dir / ".sc_astra_prefs.json"
+    return Path.home() / ".sc_astra_prefs.json"
+
+
+def load_saved_language() -> Optional[str]:
+    fp = _prefs_file_path()
+    if fp.is_file():
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            lang = str(data.get("lang", "")).strip().lower()
+            if lang in ("en", "zh"):
+                return lang
+        except Exception:
+            pass
+    return None
+
+
+def save_language_preference(lang: str) -> None:
+    norm = "en" if str(lang).lower().startswith("en") else "zh"
+    fp = _prefs_file_path()
+    try:
+        payload: Dict[str, Any] = {}
+        if fp.is_file():
+            try:
+                payload = json.loads(fp.read_text(encoding="utf-8"))
+            except Exception:
+                payload = {}
+        payload["lang"] = norm
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def resolve_initial_language(explicit_lang: Optional[str] = None, siril_iface: Any = None) -> str:
+    """
+    Resolve active UI language (`"en"` or `"zh"`):
+      1. Explicit argument (`"en"` / `"zh"`)
+      2. `SC_ASTRA_LANG` environment variable
+      3. Saved user preference (`.sc_astra_prefs.json`)
+      4. Siril configured UI language (`core.lang`)
+      5. OS locale (`zh*` -> `"zh"`, all other locales -> `"en"`)
+    """
+    if explicit_lang and str(explicit_lang).strip().lower() in ("en", "zh"):
+        return str(explicit_lang).strip().lower()
+
+    env_lang = os.environ.get("SC_ASTRA_LANG", "").strip().lower()
+    if env_lang.startswith("en"):
+        return "en"
+    if env_lang.startswith("zh") or env_lang.startswith("cn"):
+        return "zh"
+
+    saved = load_saved_language()
+    if saved in ("en", "zh"):
+        return saved
+
+    if siril_iface is not None:
+        try:
+            s_lang = str(siril_iface.get_siril_config("core", "lang") or "").strip().lower()
+            if s_lang:
+                return "zh" if s_lang.startswith("zh") else "en"
+        except Exception:
+            pass
+
+    try:
+        loc_tuple = locale.getlocale()
+        loc_str = " ".join(str(x) for x in loc_tuple if x).lower()
+        if "zh" in loc_str or "chinese" in loc_str or "china" in loc_str:
+            return "zh"
+    except Exception:
+        pass
+    return "en"
+
+
+def tr(lang: str, zh: str, en: str) -> str:
+    return en if lang == "en" else zh
+
+
+# Canonical preset title (ZH/bilingual key) <-> Pure English display title
+PRESET_KEY_TO_EN: Dict[str, str] = {
+    # Custom label
+    "自定义参数 (Custom Parameters)": "Custom Parameters",
+    # BlurX Presets (11)
+    "通用均衡默认 (Universal Balanced — 窄带/宽带通用)": "Universal Balanced (All-Purpose Default)",
+    "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)": "Ha 656nm Crisp Pillars (High-Contrast)",
+    "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)": "OIII 501nm Tighten Stars & Suppress Halos",
+    "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)": "SII 672nm Low-SNR Faint Background Safe",
+    "宽带 L 明度主力精修 (Luminance High-Detail)": "Broadband L — Luminance High-Detail",
+    "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)": "Broadband R — Red 640nm Balanced",
+    "宽带 G 绿通道星径基准 (Green 530nm Reference)": "Broadband G — Green 532nm PSF Reference",
+    "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)": "Broadband B — Blue 450nm Fringe Control",
+    "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)": "Broadband RGB — Galaxy Dust Lanes (Star Align)",
+    "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)": "Broadband RGB — Reflection Nebula / IFN",
+    "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)": "Correct Only — Coma & LRGB Chromatic Align",
+    "默认窄带均衡 (Default Narrowband Balanced)": "Default Narrowband Balanced (SHO / HOO)",
+    # StarX Presets (3)
+    "线性窄带无损去星 (Linear Narrowband + Save Stars)": "Linear Flux-Conserving Star Removal + Save Stars",
+    "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)": "OIII Giant Halo Removal + HII Knot Protection",
+    "已拉伸图像反滤色去星 (Stretched Unscreen Stars)": "Stretched Image Unscreen Star Removal",
+    # NoiseX Presets (4)
+    "ASI294MM Gain120 Ha 标准降噪": "Ha Standard Physics Denoise (IMX492 Gain 120)",
+    "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)": "OIII / SII Faint Outer Shell Preservation",
+    "SHO/HOO 合成图降噪": "SHO / HOO 3-Channel Palette Denoise",
+    "轻柔细节优先 (Gentle Detail First)": "Universal Gentle Detail-First Denoise",
+    # Suite Workflow Presets (8)
+    "通用全场景均衡流水线 (Universal Balanced: BXT → NXT 保星)": "Universal Balanced Keep-Stars (BXT → NXT)",
+    "通用全场景去星流水线 (Universal Starless: BXT → SXT → NXT)": "Universal Starless Full Pipeline (BXT → SXT → NXT)",
+    "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)": "Narrowband Ha Golden Pipeline (BXT → SXT → NXT)",
+    "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)": "Narrowband OIII Halo-Clean Full (BXT → SXT → NXT)",
+    "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)": "Narrowband SII Low-SNR Safe Full (BXT → SXT → NXT)",
+    "SHO / HOO 线性合成图一键精修流水线 (Composite Full)": "SHO / HOO Linear Composite Full (BXT → SXT → NXT)",
+    "宽带 RGB / L明度 星系保星精修流水线 (Broadband Galaxy: BXT → NXT)": "Broadband RGB / L Galaxy Keep-Stars (BXT → NXT)",
+    "宽带 RGB 反射/暗分子云全流程 (Broadband Nebula: BXT → SXT → NXT)": "Broadband RGB Reflection / IFN Full (BXT → SXT → NXT)",
+    "保留星点仅锐化+降噪 (Keep Stars: BXT → NXT)": "Keep Stars Sharpen + Denoise (BXT → NXT)",
+}
+
+PRESET_EN_TO_KEY: Dict[str, str] = {v: k for k, v in PRESET_KEY_TO_EN.items()}
+
+
+def canonical_preset_key(text: str) -> str:
+    """Map either English display label or canonical preset key back to canonical dictionary key."""
+    return PRESET_EN_TO_KEY.get(text, text)
+
+
+def localized_preset_label(key: str, lang: str) -> str:
+    if lang == "en":
+        return PRESET_KEY_TO_EN.get(key, key)
+    return key
+
+
+# 11-Row Deconvolution Reference Matrix in English:
+# (band_key, ch_label_en, v_star, v_halo, v_neb, note_en, canonical_preset_key)
+CHANNEL_REFERENCE_GUIDE_EN: List[Tuple[str, str, str, str, str, str, str]] = [
+    ("Universal", "Universal", "0.22", " 0.00", "0.65", "Safe baseline for any mono/color FITS", "通用均衡默认 (Universal Balanced — 窄带/宽带通用)"),
+    ("Ha", "Ha (656nm)", "0.32", "-0.05", "0.90", "Crisp Bok globules & pillars + ring guard", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
+    ("OIII", "OIII (501nm)", "0.45", "-0.35", "0.65", "Tighten bloated stars & filter halos", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
+    ("SII", "SII (672nm)", "0.20", " 0.00", "0.55", "Low-QE / low-SNR faint background safe", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
+    ("L", "L Luminance", "0.25", " 0.00", "0.75", "Primary LRGB spatial resolution layer", "宽带 L 明度主力精修 (Luminance High-Detail)"),
+    ("R", "R Red (640nm)", "0.20", " 0.00", "0.65", "Steady seeing + galaxy HII dust lanes", "宽带 R 红通道单帧堆栈 (Red 650nm Balanced)"),
+    ("G", "G Green (532nm)", "0.20", " 0.00", "0.60", "Achromatic reference star-FWHM band", "宽带 G 绿通道星径基准 (Green 530nm Reference)"),
+    ("B", "B Blue (450nm)", "0.28", "-0.10", "0.45", "Extra tighten for blue fringes + sky", "宽带 B 蓝通道缩星消蓝边 (Blue 450nm Fringe Control)"),
+    ("RGB", "RGB Galaxy", "0.20", "-0.05", "0.68", "3-ch FWHM align + preserve star color", "宽带 RGB 合成图 — 星系尘埃带 (RGB Galaxy + Star Align)"),
+    ("RGB", "RGB Refl / IFN", "0.18", " 0.00", "0.48", "Smooth scattering dust without grain", "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)"),
+    ("RGB", "LRGB Chroma", "Correct", " 0.00", "0.00", "Correct Only: align PSF, 0 chroma noise", "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)"),
+]

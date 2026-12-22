@@ -30,6 +30,7 @@ EXPECTED_PLUGINS = (
     "RC_NoiseXTerminator.py",
     "RC_StarXTerminator.py",
     "RC_Astro_Narrowband_Suite.py",
+    "SC_Astra_Studio_EN.py",
 )
 
 
