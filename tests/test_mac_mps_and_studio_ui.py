@@ -176,6 +176,141 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         self.assertTrue(out_red.is_file())
         self.assertGreater(out_red.stat().st_size, 50_000)
 
+    def test_siril_roi_preview_and_apply_callbacks_with_mock_siril(self) -> None:
+        """Regression test for live Siril ROI preview paste, trim bounds, and locked undo_save_state."""
+        from contextlib import contextmanager
+        from PyQt6.QtCore import QEventLoop, QTimer
+        from PyQt6.QtWidgets import QApplication
+        import RC_BlurXTerminator as mod_bxt
+
+        # 1. Verify extract_padded_roi + paste_roi_into_image exact bounds for 2D & 3D
+        rng = np.random.default_rng(101)
+        img2d = rng.random((512, 640), dtype=np.float32) * 0.1
+        crop, (ix0, iy0, ix1, iy1) = mod_bxt.extract_padded_roi(img2d, 120, 95, 256, 256, pad=64)
+        self.assertEqual((ix1 - ix0, iy1 - iy0), (256, 256))
+        trimmed = crop[..., iy0:iy1, ix0:ix1]
+        self.assertEqual(trimmed.shape, (256, 256))
+        pasted = mod_bxt.paste_roi_into_image(img2d, trimmed + 0.05, 120, 95, 256, 256)
+        self.assertAlmostEqual(float(np.mean(pasted[95:351, 120:376] - img2d[95:351, 120:376])), 0.05, places=5)
+        self.assertEqual(float(np.max(np.abs(pasted[:90, :100] - img2d[:90, :100]))), 0.0)
+
+        # 2. Full GUI callback test with mock SirilInterface (verifies ROI Preview & Full Apply + Lock order)
+        class _MockSiril:
+            def __init__(self) -> None:
+                self.pixels = (0.02 + 0.01 * rng.random((320, 384), dtype=np.float32)).astype(np.float32)
+                self.locked = False
+                self.undo_calls = []
+                self.set_calls = 0
+                self.selection = None
+
+            def get_siril_config(self, *_args):
+                return 0
+
+            def is_image_loaded(self):
+                return True
+
+            def get_image_keywords(self):
+                return None
+
+            def get_image_fits_header(self, return_as="str"):
+                return ""
+
+            def get_image_filename(self):
+                return "Ha_DBE.fit"
+
+            def get_siril_wd(self):
+                return str(TMP_ROOT)
+
+            def get_image_pixeldata(self, shape=None, preview=False):
+                if shape is not None:
+                    sx, sy, sw, sh = shape
+                    return self.pixels[sy : sy + sh, sx : sx + sw].copy()
+                return self.pixels.copy()
+
+            def get_siril_selection(self):
+                return self.selection
+
+            def set_siril_selection(self, x, y, w, h):
+                self.selection = (x, y, w, h)
+
+            def get_image_stars(self):
+                return []
+
+            @contextmanager
+            def image_lock(self):
+                self.locked = True
+                try:
+                    yield
+                finally:
+                    self.locked = False
+
+            def undo_save_state(self, label):
+                assert self.locked, "undo_save_state MUST be called inside image_lock()!"
+                self.undo_calls.append(label)
+
+            def set_image_pixeldata(self, arr):
+                assert self.locked, "set_image_pixeldata MUST be called inside image_lock()!"
+                self.pixels = np.asarray(arr).copy()
+                self.set_calls += 1
+
+            def update_progress(self, *_args):
+                pass
+
+            def reset_progress(self):
+                pass
+
+            def log(self, *_args):
+                pass
+
+        mock_siril = _MockSiril()
+        app = QApplication.instance() or QApplication(sys.argv)
+
+        # Launch window, trigger real ROI preview click + Full Apply click via event loop
+        errors = []
+        import rc_astro_siril.studio_ui as sui
+
+        done_loop = QEventLoop()
+
+        def _drive_preview_and_apply():
+            try:
+                win = next(w for w in app.topLevelWidgets() if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible())
+                win._on_worker_failed = lambda msg, tb: errors.append(f"{msg}\n{tb}")
+
+                # Trigger ROI Preview on Tab 0 (BlurX)
+                win._on_preview_clicked()
+                loop = QEventLoop()
+                win._worker.finished.connect(loop.quit)
+                QTimer.singleShot(30000, loop.quit)
+                loop.exec()
+                app.processEvents()
+
+                self.assertEqual(errors, [], f"ROI Preview failed: {errors}")
+                self.assertTrue(win.preview_active)
+                self.assertGreaterEqual(mock_siril.set_calls, 1)
+
+                # Now trigger Full Apply on Tab 0 (BlurX) and verify locked undo_save_state!
+                win._on_apply_clicked()
+                loop2 = QEventLoop()
+                win._worker.finished.connect(loop2.quit)
+                QTimer.singleShot(30000, loop2.quit)
+                loop2.exec()
+                app.processEvents()
+
+                self.assertEqual(errors, [], f"Full Apply failed: {errors}")
+                self.assertEqual(len(mock_siril.undo_calls), 1)
+                win.close()
+            except Exception as exc:
+                errors.append(str(exc))
+            finally:
+                done_loop.quit()
+
+        sui.launch_nebula_glass_studio(siril_iface=mock_siril, initial_tab=0)
+        QTimer.singleShot(80, _drive_preview_and_apply)
+        QTimer.singleShot(60000, done_loop.quit)
+        done_loop.exec()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(mock_siril.undo_calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

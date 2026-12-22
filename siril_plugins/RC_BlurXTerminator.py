@@ -762,6 +762,15 @@ def extract_padded_roi(
     return crop, (ix0, iy0, ix0 + w, iy0 + h)
 
 
+def paste_roi_into_image(
+    orig_pixels: np.ndarray, roi_pixels: np.ndarray, x0: int, y0: int, w: int, h: int
+) -> np.ndarray:
+    """Safely paste a processed ROI `(h, w)` or `(C, h, w)` into a copy of `orig_pixels`."""
+    out = orig_pixels.copy()
+    out[..., y0 : y0 + h, x0 : x0 + w] = roi_pixels
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Standalone FITS I/O (Astropy) & Headless CLI Runners
 # ---------------------------------------------------------------------------

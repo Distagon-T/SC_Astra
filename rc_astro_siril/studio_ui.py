@@ -429,7 +429,8 @@ def _prepare_display_rgb_uint8(arr: np.ndarray, apply_stf: bool = True) -> np.nd
     else:
         rgb = chw[:3]
 
-    hwc = np.moveaxis(np.clip(rgb, 0.0, 1.0), 0, -1)
+    # FITS & Siril pixeldata store row 0 at bottom; flip vertically for screen display to match Siril canvas
+    hwc = np.moveaxis(np.clip(rgb[:, ::-1, :], 0.0, 1.0), 0, -1)
     return np.ascontiguousarray(np.clip(hwc * 255.0 + 0.5, 0, 255).astype(np.uint8))
 
 
@@ -1893,80 +1894,84 @@ def launch_nebula_glass_studio(
             QMessageBox.critical(self, "NebulaGlass AI 运行错误", f"{err_msg}\n\n{tb_str[:900]}")
 
         def _on_worker_finished(self, result_arr: object, stars_arr: object, _info: dict, dt: float) -> None:
-            res_np = np.asarray(result_arr)
+            try:
+                res_np = np.asarray(result_arr)
 
-            if self._exec_kind == "roi":
-                self._set_busy(False)
-                if self.orig_pixels is None or self._roi_paste_box is None or self._roi_trim_box is None:
+                if self._exec_kind == "roi":
+                    self._set_busy(False)
+                    if self.orig_pixels is None or self._roi_paste_box is None or self._roi_trim_box is None:
+                        return
+                    x0, y0, w, h = self._roi_paste_box
+                    ix0, iy0, ix1, iy1 = self._roi_trim_box
+                    trimmed = np.ascontiguousarray(res_np[..., iy0:iy1, ix0:ix1])
+                    preview_buf = self.orig_pixels.copy()
+                    preview_buf[..., y0 : y0 + h, x0 : x0 + w] = trimmed
+
+                    if self.siril is not None:
+                        try:
+                            with self.siril.image_lock():
+                                self.siril.set_image_pixeldata(preview_buf)
+                            self.siril.reset_progress()
+                        except Exception:
+                            pass
+
+                    self.viewport_pixels = preview_buf
+                    self.preview_active = True
+                    self.btn_reset.setEnabled(True)
+
+                    # Show zoomed ROI directly in the interactive Before/After split-screen canvas!
+                    orig_roi = np.ascontiguousarray(self.orig_pixels[..., y0 : y0 + h, x0 : x0 + w])
+                    stages_tag = "+".join(st.upper() for st in self._active_stages())
+                    self.viewport.set_images(orig_roi, trimmed, stage_caption=f"{stages_tag} {w}×{h}")
+                    self._refresh_hud_labels()
+                    self.progress_bar.setValue(100)
+                    self.progress_bar.setFormat(
+                        f"✦ 选区预览完成 ({dt:.2f}s • {w}×{h}) • 请在右侧视口左右拖动分隔线对比前后细节！"
+                    )
                     return
-                x0, y0, w, h = self._roi_paste_box
-                tx0, ty0, tw, th = self._roi_trim_box
-                trimmed = res_np[ty0 : ty0 + th, tx0 : tx0 + tw] if res_np.ndim == 2 else res_np[:, ty0 : ty0 + th, tx0 : tx0 + tw]
-                preview_buf = mod_bxt.paste_roi_into_image(self.orig_pixels, trimmed, x0, y0, w, h)
 
+                # Full-frame pipeline step commit
+                st = self._current_stage
+                undo_map = {
+                    "bxt": mod_suite.UNDO_BXT_SUITE,
+                    "sxt": mod_suite.UNDO_SXT_SUITE,
+                    "nxt": mod_suite.UNDO_NXT_SUITE,
+                }
                 if self.siril is not None:
                     try:
                         with self.siril.image_lock():
-                            self.siril.set_image_pixeldata(preview_buf)
-                        self.siril.reset_progress()
-                    except Exception:
-                        pass
+                            self.siril.undo_save_state(undo_map.get(st, "SC_Astra Studio"))
+                            self.siril.set_image_pixeldata(res_np)
+                    except Exception as exc:
+                        self._on_worker_failed(f"写回 Siril 图像失败: {exc}", traceback.format_exc())
+                        return
 
-                self.viewport_pixels = preview_buf
-                self.preview_active = True
-                self.btn_reset.setEnabled(True)
+                    if st == "sxt" and self.sxt_panel.get_params().generate_stars and stars_arr is not None:
+                        try:
+                            custom_fp = self.sxt_panel.custom_stars_path()
+                            stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename, custom_fp)
+                            mod_sxt.save_siril_star_layer(
+                                self.siril,
+                                np.asarray(stars_arr),
+                                header_str=self.header_str,
+                                stars_filepath=stars_fp,
+                                unscreen_stars=self.sxt_panel.get_params().unscreen_stars,
+                            )
+                        except Exception:
+                            pass
 
-                # Show zoomed ROI directly in the interactive Before/After split-screen canvas!
-                orig_roi = self.orig_pixels[y0 : y0 + h, x0 : x0 + w] if self.orig_pixels.ndim == 2 else self.orig_pixels[:, y0 : y0 + h, x0 : x0 + w]
-                stages_tag = "+".join(st.upper() for st in self._active_stages())
-                self.viewport.set_images(orig_roi, trimmed, stage_caption=f"{stages_tag} {w}×{h}")
-                self._refresh_hud_labels()
-                self.progress_bar.setValue(100)
-                self.progress_bar.setFormat(
-                    f"✨ 选区预览完成 ({dt:.2f}s) • 请在右侧视口左右拖动青色分隔线对比前后细节！"
-                )
-                return
+                self.orig_pixels = res_np.copy()
+                self.viewport_pixels = res_np.copy()
+                self.cached_siril_stars = None
+                if self.siril is not None:
+                    self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
+                elif self.header_obj is not None:
+                    self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(self.header_obj))
 
-            # Full-frame pipeline step commit
-            st = self._current_stage
-            undo_map = {
-                "bxt": mod_suite.UNDO_BXT_SUITE,
-                "sxt": mod_suite.UNDO_SXT_SUITE,
-                "nxt": mod_suite.UNDO_NXT_SUITE,
-            }
-            if self.siril is not None:
-                try:
-                    self.siril.undo_save_state(undo_map.get(st, "RC Astro Studio"))
-                    with self.siril.image_lock():
-                        self.siril.set_image_pixeldata(res_np)
-                except Exception as exc:
-                    self._on_worker_failed(f"写回 Siril 图像失败: {exc}", traceback.format_exc())
-                    return
-
-                if st == "sxt" and self.sxt_panel.get_params().generate_stars and stars_arr is not None:
-                    try:
-                        custom_fp = self.sxt_panel.custom_stars_path()
-                        stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename, custom_fp)
-                        mod_sxt.save_siril_star_layer(
-                            self.siril,
-                            np.asarray(stars_arr),
-                            header_str=self.header_str,
-                            stars_filepath=stars_fp,
-                            unscreen_stars=self.sxt_panel.get_params().unscreen_stars,
-                        )
-                    except Exception:
-                        pass
-
-            self.orig_pixels = res_np.copy()
-            self.viewport_pixels = res_np.copy()
-            self.cached_siril_stars = None
-            if self.siril is not None:
-                self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
-            elif self.header_obj is not None:
-                self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(self.header_obj))
-
-            self._pipeline_step_idx += 1
-            self._launch_next_stage()
+                self._pipeline_step_idx += 1
+                self._launch_next_stage()
+            except Exception as exc:
+                self._on_worker_failed(f"结果回写阶段发生异常: {exc}", traceback.format_exc())
 
         def closeEvent(self, event: Any) -> None:  # noqa: N802
             self._pipeline_queue.clear()
