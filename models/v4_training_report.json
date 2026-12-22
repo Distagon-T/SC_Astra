@@ -1,0 +1,534 @@
+{
+  "version": "v4_community_amateur_plus_rc_astro_paired_regularized",
+  "gpu": "NVIDIA GeForce RTX 2080 Ti",
+  "torch_version": "2.14.1+cu126",
+  "sensor_target": "ZWO ASI294MM Pro (Sony IMX492 Monochrome Cooled CMOS)",
+  "train_patches_bank_shape": [
+    3456,
+    256,
+    256
+  ],
+  "val_patches_bank_shape": [
+    440,
+    256,
+    256
+  ],
+  "cumulative_supervised_tiles_all_3_models": 400400,
+  "models": {
+    "noisex": {
+      "task": "noisex",
+      "version": "v4",
+      "architecture": "NoiseXNet",
+      "parameters": 20945361,
+      "steps_executed": 1000,
+      "v4_new_patches_seen": 16000,
+      "cumulative_supervised_tiles_trained": 116400,
+      "train_seconds": 771.52,
+      "wise_ft_optimal_alpha": 0.75,
+      "anti_overfitting": {
+        "drop_path_rate": 0.07,
+        "adamw_weight_decay": 0.00015,
+        "l2_sp_lambda": 0.015,
+        "d4_equivariant_8x_flips_rotations": true,
+        "target_level_zero_leakage_split": true,
+        "final_train_minus_val_gap_db": -4.422
+      },
+      "v3_vs_v4_validation": {
+        "val_physics_amateur_v3_db": 43.052,
+        "val_physics_amateur_v4_db": 42.863,
+        "val_real_rc_astro_v3_db": 36.41,
+        "val_real_rc_astro_v4_db": 38.588,
+        "val_real_rc_astro_improvement_db": 2.178
+      },
+      "pt_checkpoint": "E:\\myAstraAddon\\models\\noisex_nb_v1.pt",
+      "onnx_checkpoint": "E:\\myAstraAddon\\models\\noisex_nb_v1.onnx",
+      "best_metrics": {
+        "baseline_psnr_db": 36.094,
+        "val_psnr_db": 42.863,
+        "psnr_gain_db": 6.77,
+        "val_mae": 0.00661,
+        "val_rc_astro_baseline_psnr_db": 35.217,
+        "val_rc_astro_psnr_db": 38.588,
+        "val_rc_astro_gain_db": 3.371,
+        "v3_val_rc_astro_psnr_db": 36.41,
+        "rc_astro_distillation_improvement_db": 2.178,
+        "final_overfit_gap_db": -4.422
+      },
+      "wise_ft_sweep": [
+        {
+          "alpha": 0.0,
+          "val_physics_psnr_db": 43.052,
+          "val_rc_astro_psnr_db": 36.41,
+          "composite_val_db": 40.528,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.15,
+          "val_physics_psnr_db": 43.032,
+          "val_rc_astro_psnr_db": 36.985,
+          "composite_val_db": 40.7341,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.3,
+          "val_physics_psnr_db": 42.997,
+          "val_rc_astro_psnr_db": 37.478,
+          "composite_val_db": 40.8998,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.45,
+          "val_physics_psnr_db": 42.955,
+          "val_rc_astro_psnr_db": 37.918,
+          "composite_val_db": 41.0409,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.6,
+          "val_physics_psnr_db": 42.912,
+          "val_rc_astro_psnr_db": 38.306,
+          "composite_val_db": 41.1617,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.75,
+          "val_physics_psnr_db": 42.863,
+          "val_rc_astro_psnr_db": 38.588,
+          "composite_val_db": 41.2385,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.85,
+          "val_physics_psnr_db": 42.827,
+          "val_rc_astro_psnr_db": 38.725,
+          "composite_val_db": 41.2682,
+          "pareto_ok": false
+        },
+        {
+          "alpha": 0.95,
+          "val_physics_psnr_db": 42.787,
+          "val_rc_astro_psnr_db": 38.828,
+          "composite_val_db": 41.2826,
+          "pareto_ok": false
+        },
+        {
+          "alpha": 1.0,
+          "val_physics_psnr_db": 42.765,
+          "val_rc_astro_psnr_db": 38.858,
+          "composite_val_db": 41.2803,
+          "pareto_ok": false
+        }
+      ],
+      "history": [
+        {
+          "step": 0,
+          "val_physics_psnr_db": 43.052,
+          "val_rc_astro_psnr_db": 36.41,
+          "composite_val_db": 40.528,
+          "overfit_gap_db": 0.0
+        },
+        {
+          "step": 250,
+          "loss": 0.0192,
+          "val_physics_psnr_db": 42.848,
+          "val_rc_astro_psnr_db": 37.95,
+          "train_probe_composite_db": 36.692,
+          "composite_val_db": 40.9868,
+          "overfit_gap_db": -4.295
+        },
+        {
+          "step": 500,
+          "loss": 0.01865,
+          "val_physics_psnr_db": 42.799,
+          "val_rc_astro_psnr_db": 38.581,
+          "train_probe_composite_db": 36.916,
+          "composite_val_db": 41.1962,
+          "overfit_gap_db": -4.281
+        },
+        {
+          "step": 750,
+          "loss": 0.01785,
+          "val_physics_psnr_db": 42.782,
+          "val_rc_astro_psnr_db": 38.724,
+          "train_probe_composite_db": 37.15,
+          "composite_val_db": 41.24,
+          "overfit_gap_db": -4.09
+        },
+        {
+          "step": 1000,
+          "loss": 0.01727,
+          "val_physics_psnr_db": 42.765,
+          "val_rc_astro_psnr_db": 38.858,
+          "train_probe_composite_db": 36.555,
+          "composite_val_db": 41.2803,
+          "overfit_gap_db": -4.725
+        },
+        {
+          "step": 1000,
+          "stage": "wise_ft_alpha_0.75",
+          "val_physics_psnr_db": 42.863,
+          "val_rc_astro_psnr_db": 38.588,
+          "train_probe_composite_db": 36.817,
+          "composite_val_db": 41.2385,
+          "overfit_gap_db": -4.422
+        }
+      ]
+    },
+    "starx": {
+      "task": "starx",
+      "version": "v4",
+      "architecture": "StarXNet",
+      "parameters": 21330182,
+      "steps_executed": 3200,
+      "v4_new_patches_seen": 51200,
+      "cumulative_supervised_tiles_trained": 151600,
+      "train_seconds": 1589.66,
+      "wise_ft_optimal_alpha": 1.0,
+      "anti_overfitting": {
+        "drop_path_rate": 0.07,
+        "adamw_weight_decay": 0.00015,
+        "l2_sp_lambda": 0.015,
+        "d4_equivariant_8x_flips_rotations": true,
+        "target_level_zero_leakage_split": true,
+        "final_train_minus_val_gap_db": -3.96
+      },
+      "v3_vs_v4_validation": {
+        "val_physics_amateur_v3_db": 35.165,
+        "val_physics_amateur_v4_db": 36.129,
+        "val_real_rc_astro_v3_db": 44.306,
+        "val_real_rc_astro_v4_db": 45.247,
+        "val_real_rc_astro_improvement_db": 0.941
+      },
+      "pt_checkpoint": "E:\\myAstraAddon\\models\\starx_nb_v1.pt",
+      "onnx_checkpoint": "E:\\myAstraAddon\\models\\starx_nb_v1.onnx",
+      "best_metrics": {
+        "baseline_psnr_db": 19.356,
+        "val_psnr_db": 36.129,
+        "psnr_gain_db": 16.773,
+        "val_mae": 0.01172,
+        "val_rc_astro_baseline_psnr_db": 33.748,
+        "val_rc_astro_psnr_db": 45.247,
+        "val_rc_astro_gain_db": 11.498,
+        "v3_val_rc_astro_psnr_db": 44.306,
+        "rc_astro_distillation_improvement_db": 0.941,
+        "final_overfit_gap_db": -3.96
+      },
+      "wise_ft_sweep": [
+        {
+          "alpha": 0.0,
+          "val_physics_psnr_db": 35.165,
+          "val_rc_astro_psnr_db": 44.306,
+          "composite_val_db": 38.6386,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.25,
+          "val_physics_psnr_db": 35.636,
+          "val_rc_astro_psnr_db": 44.686,
+          "composite_val_db": 39.075,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.4,
+          "val_physics_psnr_db": 35.816,
+          "val_rc_astro_psnr_db": 44.843,
+          "composite_val_db": 39.2463,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.55,
+          "val_physics_psnr_db": 35.941,
+          "val_rc_astro_psnr_db": 44.97,
+          "composite_val_db": 39.372,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.7,
+          "val_physics_psnr_db": 36.079,
+          "val_rc_astro_psnr_db": 45.078,
+          "composite_val_db": 39.4986,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.8,
+          "val_physics_psnr_db": 36.138,
+          "val_rc_astro_psnr_db": 45.144,
+          "composite_val_db": 39.5603,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.9,
+          "val_physics_psnr_db": 36.146,
+          "val_rc_astro_psnr_db": 45.203,
+          "composite_val_db": 39.5877,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 1.0,
+          "val_physics_psnr_db": 36.129,
+          "val_rc_astro_psnr_db": 45.247,
+          "composite_val_db": 39.5938,
+          "pareto_ok": true
+        }
+      ],
+      "history": [
+        {
+          "step": 0,
+          "val_physics_psnr_db": 35.165,
+          "val_rc_astro_psnr_db": 44.306,
+          "composite_val_db": 38.6386,
+          "overfit_gap_db": 0.0
+        },
+        {
+          "step": 400,
+          "loss": 0.16688,
+          "val_physics_psnr_db": 35.13,
+          "val_rc_astro_psnr_db": 44.507,
+          "train_probe_composite_db": 33.456,
+          "composite_val_db": 38.6933,
+          "overfit_gap_db": -5.237
+        },
+        {
+          "step": 800,
+          "loss": 0.16867,
+          "val_physics_psnr_db": 35.149,
+          "val_rc_astro_psnr_db": 44.648,
+          "train_probe_composite_db": 33.732,
+          "composite_val_db": 38.7586,
+          "overfit_gap_db": -5.027
+        },
+        {
+          "step": 1200,
+          "loss": 0.1598,
+          "val_physics_psnr_db": 35.179,
+          "val_rc_astro_psnr_db": 44.853,
+          "train_probe_composite_db": 33.723,
+          "composite_val_db": 38.8551,
+          "overfit_gap_db": -5.132
+        },
+        {
+          "step": 1600,
+          "loss": 0.1477,
+          "val_physics_psnr_db": 35.397,
+          "val_rc_astro_psnr_db": 45.167,
+          "train_probe_composite_db": 34.21,
+          "composite_val_db": 39.1096,
+          "overfit_gap_db": -4.9
+        },
+        {
+          "step": 2000,
+          "loss": 0.1411,
+          "val_physics_psnr_db": 35.519,
+          "val_rc_astro_psnr_db": 45.311,
+          "train_probe_composite_db": 34.367,
+          "composite_val_db": 39.24,
+          "overfit_gap_db": -4.873
+        },
+        {
+          "step": 2400,
+          "loss": 0.13175,
+          "val_physics_psnr_db": 35.765,
+          "val_rc_astro_psnr_db": 45.168,
+          "train_probe_composite_db": 35.122,
+          "composite_val_db": 39.3381,
+          "overfit_gap_db": -4.216
+        },
+        {
+          "step": 2800,
+          "loss": 0.12927,
+          "val_physics_psnr_db": 36.052,
+          "val_rc_astro_psnr_db": 45.184,
+          "train_probe_composite_db": 35.253,
+          "composite_val_db": 39.5222,
+          "overfit_gap_db": -4.269
+        },
+        {
+          "step": 3200,
+          "loss": 0.12035,
+          "val_physics_psnr_db": 36.129,
+          "val_rc_astro_psnr_db": 45.247,
+          "train_probe_composite_db": 35.634,
+          "composite_val_db": 39.5938,
+          "overfit_gap_db": -3.96
+        },
+        {
+          "step": 3200,
+          "stage": "wise_ft_alpha_1.00",
+          "val_physics_psnr_db": 36.129,
+          "val_rc_astro_psnr_db": 45.247,
+          "train_probe_composite_db": 35.634,
+          "composite_val_db": 39.5938,
+          "overfit_gap_db": -3.96
+        }
+      ]
+    },
+    "blurx": {
+      "task": "blurx",
+      "version": "v4",
+      "architecture": "BlurXNet",
+      "parameters": 13441441,
+      "steps_executed": 2000,
+      "v4_new_patches_seen": 32000,
+      "cumulative_supervised_tiles_trained": 132400,
+      "train_seconds": 854.85,
+      "wise_ft_optimal_alpha": 1.0,
+      "anti_overfitting": {
+        "drop_path_rate": 0.07,
+        "adamw_weight_decay": 0.00015,
+        "l2_sp_lambda": 0.015,
+        "d4_equivariant_8x_flips_rotations": true,
+        "target_level_zero_leakage_split": true,
+        "final_train_minus_val_gap_db": 0.15
+      },
+      "v3_vs_v4_validation": {
+        "val_physics_amateur_v3_db": 32.638,
+        "val_physics_amateur_v4_db": 32.664,
+        "val_real_rc_astro_v3_db": 30.874,
+        "val_real_rc_astro_v4_db": 36.752,
+        "val_real_rc_astro_improvement_db": 5.878
+      },
+      "pt_checkpoint": "E:\\myAstraAddon\\models\\blurx_nb_v1.pt",
+      "onnx_checkpoint": "E:\\myAstraAddon\\models\\blurx_nb_v1.onnx",
+      "best_metrics": {
+        "baseline_psnr_db": 26.049,
+        "val_psnr_db": 32.664,
+        "psnr_gain_db": 6.615,
+        "val_mae": 0.01853,
+        "val_rc_astro_baseline_psnr_db": 32.937,
+        "val_rc_astro_psnr_db": 36.752,
+        "val_rc_astro_gain_db": 3.815,
+        "v3_val_rc_astro_psnr_db": 30.874,
+        "rc_astro_distillation_improvement_db": 5.878,
+        "final_overfit_gap_db": 0.15
+      },
+      "wise_ft_sweep": [
+        {
+          "alpha": 0.0,
+          "val_physics_psnr_db": 32.638,
+          "val_rc_astro_psnr_db": 30.874,
+          "composite_val_db": 31.9677,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.15,
+          "val_physics_psnr_db": 32.668,
+          "val_rc_astro_psnr_db": 31.522,
+          "composite_val_db": 32.2325,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.3,
+          "val_physics_psnr_db": 32.686,
+          "val_rc_astro_psnr_db": 32.298,
+          "composite_val_db": 32.5386,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.45,
+          "val_physics_psnr_db": 32.691,
+          "val_rc_astro_psnr_db": 33.243,
+          "composite_val_db": 32.9008,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.6,
+          "val_physics_psnr_db": 32.687,
+          "val_rc_astro_psnr_db": 34.383,
+          "composite_val_db": 33.3315,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.75,
+          "val_physics_psnr_db": 32.68,
+          "val_rc_astro_psnr_db": 35.616,
+          "composite_val_db": 33.7957,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.85,
+          "val_physics_psnr_db": 32.677,
+          "val_rc_astro_psnr_db": 36.287,
+          "composite_val_db": 34.0488,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 0.95,
+          "val_physics_psnr_db": 32.67,
+          "val_rc_astro_psnr_db": 36.679,
+          "composite_val_db": 34.1934,
+          "pareto_ok": true
+        },
+        {
+          "alpha": 1.0,
+          "val_physics_psnr_db": 32.664,
+          "val_rc_astro_psnr_db": 36.752,
+          "composite_val_db": 34.2174,
+          "pareto_ok": true
+        }
+      ],
+      "history": [
+        {
+          "step": 0,
+          "val_physics_psnr_db": 32.638,
+          "val_rc_astro_psnr_db": 30.874,
+          "composite_val_db": 31.9677,
+          "overfit_gap_db": 0.0
+        },
+        {
+          "step": 400,
+          "loss": 0.0688,
+          "val_physics_psnr_db": 32.475,
+          "val_rc_astro_psnr_db": 33.8,
+          "train_probe_composite_db": 34.191,
+          "composite_val_db": 32.9785,
+          "overfit_gap_db": 1.213
+        },
+        {
+          "step": 800,
+          "loss": 0.06572,
+          "val_physics_psnr_db": 32.306,
+          "val_rc_astro_psnr_db": 35.585,
+          "train_probe_composite_db": 34.093,
+          "composite_val_db": 33.552,
+          "overfit_gap_db": 0.541
+        },
+        {
+          "step": 1200,
+          "loss": 0.06449,
+          "val_physics_psnr_db": 32.408,
+          "val_rc_astro_psnr_db": 36.318,
+          "train_probe_composite_db": 34.159,
+          "composite_val_db": 33.8938,
+          "overfit_gap_db": 0.265
+        },
+        {
+          "step": 1600,
+          "loss": 0.06106,
+          "val_physics_psnr_db": 32.575,
+          "val_rc_astro_psnr_db": 36.616,
+          "train_probe_composite_db": 34.292,
+          "composite_val_db": 34.1106,
+          "overfit_gap_db": 0.181
+        },
+        {
+          "step": 2000,
+          "loss": 0.05959,
+          "val_physics_psnr_db": 32.664,
+          "val_rc_astro_psnr_db": 36.752,
+          "train_probe_composite_db": 34.367,
+          "composite_val_db": 34.2174,
+          "overfit_gap_db": 0.15
+        },
+        {
+          "step": 2000,
+          "stage": "wise_ft_alpha_1.00",
+          "val_physics_psnr_db": 32.664,
+          "val_rc_astro_psnr_db": 36.752,
+          "train_probe_composite_db": 34.367,
+          "composite_val_db": 34.2174,
+          "overfit_gap_db": 0.15
+        }
+      ]
+    }
+  }
+}

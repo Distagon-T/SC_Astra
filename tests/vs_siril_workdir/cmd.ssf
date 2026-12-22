@@ -1,0 +1,6 @@
+requires 1.4.0
+load sho_in.fit
+makepsf manual -moffat -fwhm=3.4 -beta=2.8 -ks=21
+rl -mul -iters=8
+denoise -da3d -indep
+save siril_sho_rl_dn.fit

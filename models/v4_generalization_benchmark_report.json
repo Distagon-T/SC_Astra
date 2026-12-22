@@ -1,0 +1,39 @@
+{
+  "total_verified_fits_in_repo": 1865,
+  "cumulative_supervised_tiles_trained": 400400,
+  "held_out_genuine_rc_astro_30_test_benchmark": {
+    "blurx": {
+      "held_out_test_pairs": 13,
+      "raw_before_vs_rc_astro_psnr_db": 31.139,
+      "v3_vs_rc_astro_psnr_db": 28.563,
+      "v4_vs_rc_astro_psnr_db": 34.015,
+      "v4_over_v3_gain_db": 5.452,
+      "v4_structural_agreement_with_rc_astro": 0.9678
+    },
+    "noisex": {
+      "held_out_test_pairs": 9,
+      "raw_before_vs_rc_astro_psnr_db": 36.231,
+      "v3_vs_rc_astro_psnr_db": 37.603,
+      "v4_vs_rc_astro_psnr_db": 38.958,
+      "v4_over_v3_gain_db": 1.355,
+      "v4_structural_agreement_with_rc_astro": 0.9649
+    },
+    "starx": {
+      "held_out_test_pairs": 8,
+      "raw_before_vs_rc_astro_psnr_db": 29.586,
+      "v3_vs_rc_astro_psnr_db": 38.657,
+      "v4_vs_rc_astro_psnr_db": 40.898,
+      "v4_over_v3_gain_db": 2.242,
+      "v4_structural_agreement_with_rc_astro": 0.9909
+    }
+  },
+  "held_out_amateur_narrowband_empirical_n2n_18_test_benchmark": {
+    "held_out_narrowband_pairs": 18,
+    "single_300s_sub_psnr_db": 19.604,
+    "v3_denoised_psnr_db": 25.632,
+    "v4_denoised_psnr_db": 25.803,
+    "v4_net_gain_over_single_sub_db": 6.2,
+    "v4_over_v3_gain_db": 0.171
+  },
+  "poster_path": "E:\\myAstraAddon\\models\\previews\\v4_rc_paired_and_anti_overfit_proof.png"
+}

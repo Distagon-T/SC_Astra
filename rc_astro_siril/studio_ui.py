@@ -1,0 +1,2063 @@
+# -*- coding: utf-8 -*-
+"""
+NebulaGlass Studio UI — Modern Astronomical AI Workstation Interface for Siril 1.4.x
+====================================================================================
+Replaces the dated, utilitarian PixInsight/RC-Astro gray dialog aesthetic with a
+purpose-built, Retina/HiDPI-crisp astrophotography workstation featuring:
+  1. Interactive Before/After Draggable Curtain Split-Screen Viewport (`SplitCompareViewport`)
+     with non-destructive Auto-STF linear screen stretch, Blink compare, and live dual
+     `3×` nearest-neighbor pixel-peeping magnifier callout.
+  2. Live 72-bin Logarithmic Astronomical Histogram Sparkline & Wavelength-Coded Sensor HUD
+     (`Ha 656.3nm` Crimson, `OIII 500.7nm` Cyan-Teal, `SII 672.4nm` Amber, `SHO` Gold).
+  3. Dynamic Hardware Accelerator Badge (`Apple M1/M2/M3/M4 Metal MPS / CoreML ANE` & `NVIDIA CUDA FP16`).
+  4. Segmented Glass Navigation Rail, One-Click Filter Preset Chips, Visual 3-Node Pipeline Graph,
+     and 3 Studio Themes (`🌌 深空黑曜石 Obsidian`, `🔴 暗夜红光护眼 Night-Vision`, `☀️ 极简浅色 Daylight`).
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+import time
+import traceback
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from .mtf_tiling import mtf_stretch
+from .processors import (
+    BlurXParams,
+    NoiseXParams,
+    StarXParams,
+    get_device_info,
+    run_blurx,
+    run_noisex,
+    run_starx,
+)
+from .sensor_physics import FITSContext, analyze_fits_context
+
+# Cross-platform UI font stack: crisp on macOS Retina (PingFang SC / SF Pro) & Windows HiDPI (YaHei UI + Symbol/Emoji)
+FONT_STACK_UI = '"PingFang SC", "SF Pro Display", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", "Apple Color Emoji", sans-serif'
+FONT_STACK_MONO = '"SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo", "Segoe UI Symbol", monospace'
+
+
+def get_accelerator_checkbox_label() -> str:
+    """Return platform-aware GPU toggle label (Apple Silicon M-series vs NVIDIA CUDA vs DirectML)."""
+    info = get_device_info(use_gpu=True)
+    dev = str(info.get("device", "cpu")).lower()
+    name = str(info.get("name", "")).replace("NVIDIA GeForce ", "").strip()
+    if dev == "mps" or (sys.platform == "darwin" and dev in ("coreml", "cpu")):
+        return f"★ 启用 Apple M芯片硬件加速 ({name})" if "Apple" in name else "★ 启用 Apple Silicon Metal / CoreML 加速"
+    if dev == "coreml":
+        return f"★ 启用 CoreML 神经网络引擎 ({name})"
+    if dev == "cuda":
+        return f"✦ 启用 CUDA FP16 加速 ({name})"
+    if dev == "dml":
+        return "✦ 启用 DirectML GPU 硬件加速"
+    return "✦ 启用 GPU / 神经网络硬件加速 (可用时自动激活)"
+
+
+def filter_accent_colors(filter_name: str, theme: str = "obsidian") -> Tuple[str, str]:
+    """Return `(fg_hex, bg_hex)` tailored to astronomical narrowband emission wavelengths."""
+    if theme == "night_red":
+        return "#ff6b7a", "#320810"
+    fn = str(filter_name or "Broadband").upper()
+    if fn == "HA":
+        return "#ff5c7c", "#3b1020"  # H-alpha 656.28nm deep crimson
+    if fn == "OIII":
+        return "#00f5d4", "#07363a"  # [OIII] 500.7nm doubly-ionized teal
+    if fn == "SII":
+        return "#ffb703", "#3a2505"  # [SII] 672.4nm sulfur amber
+    if fn in ("SHO", "HOO"):
+        return "#a78bfa", "#241646"  # Hubble / Bicolor violet-gold
+    return "#38bdf8", "#0c2d48"
+
+
+def build_nebula_glass_stylesheet(theme: str = "obsidian") -> str:
+    """Generate complete PyQt6 QSS for `obsidian`, `night_red`, or `daylight` studio themes."""
+    if theme == "night_red":
+        p = {
+            "bg": "#0a0305",
+            "panel": "#130609",
+            "card": "#1a080d",
+            "input": "#0e0406",
+            "border": "#3b1219",
+            "border_hi": "#ff3b4e",
+            "text": "#ffd6da",
+            "muted": "#b86b75",
+            "accent": "#ff3b4e",
+            "accent2": "#d91e36",
+            "accent_soft": "#2e0a10",
+            "btn": "#240b10",
+            "btn_hover": "#361018",
+            "apply_bg": "#b81428",
+            "apply_hi": "#db1a32",
+            "prev_bg": "#380d14",
+            "prev_fg": "#ff8fa0",
+        }
+    elif theme == "daylight":
+        p = {
+            "bg": "#f1f5f9",
+            "panel": "#ffffff",
+            "card": "#f8fafc",
+            "input": "#ffffff",
+            "border": "#cbd5e1",
+            "border_hi": "#0284c7",
+            "text": "#0f172a",
+            "muted": "#64748b",
+            "accent": "#0284c7",
+            "accent2": "#4f46e5",
+            "accent_soft": "#e0f2fe",
+            "btn": "#e2e8f0",
+            "btn_hover": "#cbd5e1",
+            "apply_bg": "#0284c7",
+            "apply_hi": "#0369a1",
+            "prev_bg": "#fef3c7",
+            "prev_fg": "#b45309",
+        }
+    else:  # "obsidian" (Default Deep-Space Glass)
+        p = {
+            "bg": "#090d16",
+            "panel": "#0f1624",
+            "card": "#131c2e",
+            "input": "#0a101c",
+            "border": "#22314d",
+            "border_hi": "#00e5ff",
+            "text": "#ecf3ff",
+            "muted": "#8ba1c4",
+            "accent": "#00e5ff",
+            "accent2": "#7c4dff",
+            "accent_soft": "#102a42",
+            "btn": "#172238",
+            "btn_hover": "#20304f",
+            "apply_bg": "#0077b6",
+            "apply_hi": "#0096c7",
+            "prev_bg": "#152b38",
+            "prev_fg": "#5ef2ff",
+        }
+
+    return f"""
+    QMainWindow, QDialog, QWidget#StudioRoot {{
+        background-color: {p['bg']};
+        color: {p['text']};
+        font-family: {FONT_STACK_UI};
+        font-size: 12px;
+    }}
+    QWidget {{
+        color: {p['text']};
+        font-family: {FONT_STACK_UI};
+        font-size: 12px;
+    }}
+    QFrame#HeaderBar {{
+        background-color: {p['panel']};
+        border: 1px solid {p['border']};
+        border-radius: 12px;
+    }}
+    QFrame#GlassCard {{
+        background-color: {p['card']};
+        border: 1px solid {p['border']};
+        border-radius: 11px;
+    }}
+    QGroupBox {{
+        background-color: {p['card']};
+        border: 1px solid {p['border']};
+        border-radius: 10px;
+        margin-top: 10px;
+        padding: 13px 10px 10px 10px;
+        font-weight: 700;
+        color: {p['accent']};
+    }}
+    QGroupBox::title {{
+        subcontrol-origin: margin;
+        left: 11px;
+        padding: 0 6px;
+        color: {p['accent']};
+    }}
+    QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget, QStackedWidget {{
+        background-color: {p['bg']};
+        border: none;
+    }}
+    QScrollBar:vertical {{
+        background: {p['bg']};
+        width: 8px;
+        margin: 2px 0;
+        border-radius: 4px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {p['border']};
+        min-height: 28px;
+        border-radius: 4px;
+    }}
+    QScrollBar::handle:vertical:hover {{
+        background: {p['border_hi']};
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+        height: 0px;
+    }}
+    QComboBox QAbstractItemView {{
+        background-color: {p['panel']};
+        color: {p['text']};
+        selection-background-color: {p['apply_bg']};
+        border: 1px solid {p['border_hi']};
+    }}
+    QFrame#ViewportFrame {{
+        background-color: {p['panel']};
+        border: 1px solid {p['border']};
+        border-radius: 12px;
+    }}
+    QFrame#NavRail {{
+        background-color: {p['input']};
+        border: 1px solid {p['border']};
+        border-radius: 10px;
+    }}
+    QLabel#StudioTitle {{
+        font-size: 16px;
+        font-weight: 800;
+        color: {p['text']};
+    }}
+    QLabel#StudioSub {{
+        font-size: 11px;
+        color: {p['muted']};
+    }}
+    QLabel#SectionTitle {{
+        font-size: 12px;
+        font-weight: 700;
+        color: {p['accent']};
+    }}
+    QLabel#MetricKey {{
+        font-size: 10px;
+        color: {p['muted']};
+    }}
+    QLabel#MetricVal {{
+        font-family: {FONT_STACK_MONO};
+        font-size: 12px;
+        font-weight: 700;
+        color: {p['text']};
+    }}
+    QLabel#DeviceBadge {{
+        background-color: {p['accent_soft']};
+        color: {p['accent']};
+        border: 1px solid {p['border_hi']};
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-family: {FONT_STACK_MONO};
+        font-size: 11px;
+        font-weight: 700;
+    }}
+    QPushButton {{
+        background-color: {p['btn']};
+        color: {p['text']};
+        border: 1px solid {p['border']};
+        border-radius: 7px;
+        padding: 6px 12px;
+        font-weight: 600;
+    }}
+    QPushButton:hover {{
+        background-color: {p['btn_hover']};
+        border-color: {p['border_hi']};
+    }}
+    QPushButton:disabled {{
+        background-color: {p['input']};
+        color: {p['muted']};
+        border-color: {p['border']};
+    }}
+    QPushButton#NavPill {{
+        background-color: transparent;
+        border: none;
+        border-radius: 7px;
+        padding: 7px 10px;
+        font-weight: 700;
+        color: {p['muted']};
+    }}
+    QPushButton#NavPill:hover {{
+        color: {p['text']};
+        background-color: {p['btn']};
+    }}
+    QPushButton#NavPill:checked {{
+        background-color: {p['accent_soft']};
+        color: {p['accent']};
+        border: 1px solid {p['border_hi']};
+    }}
+    QPushButton#PresetChip {{
+        background-color: {p['input']};
+        color: {p['muted']};
+        border: 1px solid {p['border']};
+        border-radius: 13px;
+        padding: 4px 11px;
+        font-size: 11px;
+        font-weight: 600;
+    }}
+    QPushButton#PresetChip:hover {{
+        color: {p['text']};
+        border-color: {p['border_hi']};
+    }}
+    QPushButton#PresetChip:checked {{
+        background-color: {p['accent_soft']};
+        color: {p['accent']};
+        border: 1px solid {p['border_hi']};
+        font-weight: 700;
+    }}
+    QPushButton#PreviewActionBtn {{
+        background-color: {p['prev_bg']};
+        color: {p['prev_fg']};
+        border: 1px solid {p['border_hi']};
+        border-radius: 8px;
+        padding: 8px 16px;
+        font-weight: 700;
+    }}
+    QPushButton#PreviewActionBtn:hover {{
+        background-color: {p['btn_hover']};
+    }}
+    QPushButton#ApplyActionBtn {{
+        background-color: {p['apply_bg']};
+        color: #ffffff;
+        border: 1px solid {p['border_hi']};
+        border-radius: 8px;
+        padding: 8px 20px;
+        font-size: 13px;
+        font-weight: 800;
+    }}
+    QPushButton#ApplyActionBtn:hover {{
+        background-color: {p['apply_hi']};
+    }}
+    QPushButton#DangerBtn {{
+        background-color: #3b111b;
+        color: #fda4af;
+        border: 1px solid #e11d48;
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-weight: 700;
+    }}
+    QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{
+        background-color: {p['input']};
+        color: {p['text']};
+        border: 1px solid {p['border']};
+        border-radius: 6px;
+        padding: 4px 8px;
+        min-height: 22px;
+    }}
+    QComboBox:hover, QDoubleSpinBox:hover, QLineEdit:hover {{
+        border-color: {p['border_hi']};
+    }}
+    QSlider::groove:horizontal {{
+        border: none;
+        height: 6px;
+        background: {p['input']};
+        border-radius: 3px;
+    }}
+    QSlider::sub-page:horizontal {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p['accent2']}, stop:1 {p['accent']});
+        border-radius: 3px;
+    }}
+    QSlider::handle:horizontal {{
+        background: #ffffff;
+        border: 2px solid {p['accent']};
+        width: 14px;
+        margin: -5px 0;
+        border-radius: 8px;
+    }}
+    QCheckBox {{
+        spacing: 7px;
+    }}
+    QCheckBox::indicator {{
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        border: 1px solid {p['border']};
+        background-color: {p['input']};
+    }}
+    QCheckBox::indicator:checked {{
+        background-color: {p['apply_bg']};
+        border-color: {p['border_hi']};
+    }}
+    QProgressBar {{
+        background-color: {p['input']};
+        border: 1px solid {p['border']};
+        border-radius: 7px;
+        min-height: 22px;
+        text-align: center;
+        color: {p['text']};
+        font-weight: 700;
+    }}
+    QProgressBar::chunk {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p['accent2']}, stop:1 {p['accent']});
+        border-radius: 6px;
+    }}
+    """
+
+
+def _prepare_display_rgb_uint8(arr: np.ndarray, apply_stf: bool = True) -> np.ndarray:
+    """Convert `(H, W)` or `(C, H, W)` or `(H, W, C)` astronomical array into `(H, W, 3)` uint8 for display."""
+    a = np.asarray(arr)
+    if a.dtype == np.uint16:
+        f = a.astype(np.float32) / 65535.0
+    elif a.dtype == np.uint8:
+        f = a.astype(np.float32) / 255.0
+    else:
+        f = np.nan_to_num(a.astype(np.float32, copy=False), nan=0.0)
+        pmax = float(np.max(f)) if f.size else 1.0
+        if pmax > 1.5:
+            f = f / max(pmax, 1e-6)
+        f = np.clip(f, 0.0, 1.0)
+
+    if f.ndim == 2:
+        chw = f[np.newaxis, :, :]
+    elif f.ndim == 3 and f.shape[0] in (1, 3):
+        chw = f
+    elif f.ndim == 3 and f.shape[2] in (1, 3):
+        chw = np.moveaxis(f, -1, 0)
+    else:
+        chw = f[:1] if f.ndim == 3 else f[np.newaxis, :, :]
+
+    # Subsample huge >2400px planes for instant 60fps interactive curtain dragging while keeping sharp detail
+    _, h, w = chw.shape
+    step = max(1, int(max(h, w) // 1600))
+    if step > 1:
+        chw = chw[:, ::step, ::step]
+
+    if apply_stf:
+        med = float(np.median(chw[:, ::4, ::4]))
+        if med < 0.14:
+            st, _ = mtf_stretch(chw, target_median=0.21)
+            chw = st
+
+    if chw.shape[0] == 1:
+        rgb = np.repeat(chw, 3, axis=0)
+    else:
+        rgb = chw[:3]
+
+    hwc = np.moveaxis(np.clip(rgb, 0.0, 1.0), 0, -1)
+    return np.ascontiguousarray(np.clip(hwc * 255.0 + 0.5, 0, 255).astype(np.uint8))
+
+
+def compute_log_histogram(arr: Optional[np.ndarray], bins: int = 72) -> Optional[np.ndarray]:
+    """Compute smooth 72-bin logarithmic stretched histogram in `[0, 1]` for live HUD sparkline."""
+    if arr is None or arr.size == 0:
+        return None
+    flat = np.asarray(arr, dtype=np.float32).ravel()
+    stride = max(1, flat.size // 65536)
+    sub = np.nan_to_num(flat[::stride], nan=0.0)
+    if sub.max() > 1.5:
+        sub = sub / max(float(sub.max()), 1e-6)
+    sub = np.clip(sub, 0.0, 1.0)
+    if float(np.median(sub)) < 0.14:
+        sub_2d, _ = mtf_stretch(sub.reshape(1, -1), target_median=0.21)
+        sub = sub_2d.ravel()
+    counts, _ = np.histogram(sub, bins=bins, range=(0.0, 1.0))
+    log_c = np.log1p(counts.astype(np.float32))
+    m = float(np.max(log_c))
+    return (log_c / m) if m > 0 else log_c
+
+
+def launch_nebula_glass_studio(
+    siril_iface: Any = None,
+    initial_tab: int = 3,
+    standalone_fits_path: Optional[str] = None,
+    initial_theme: Optional[str] = None,
+    auto_close_ms: Optional[int] = None,
+    screenshot_out_path: Optional[str] = None,
+) -> int:
+    """
+    Launch the NebulaGlass Studio PyQt6 Workstation (`initial_tab`: 0=BXT, 1=SXT, 2=NXT, 3=1-Click Pipeline).
+    Works seamlessly inside Siril 1.4.x (`siril_iface` connected) OR as a standalone desktop FITS app!
+    """
+    from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QThread, QTimer, pyqtSignal
+    from PyQt6.QtGui import (
+        QColor,
+        QFont,
+        QImage,
+        QLinearGradient,
+        QPainter,
+        QPainterPath,
+        QPen,
+    )
+    from PyQt6.QtWidgets import (
+        QApplication,
+        QButtonGroup,
+        QCheckBox,
+        QComboBox,
+        QDoubleSpinBox,
+        QFileDialog,
+        QFrame,
+        QGridLayout,
+        QHBoxLayout,
+        QLabel,
+        QLineEdit,
+        QMainWindow,
+        QMessageBox,
+        QProgressBar,
+        QPushButton,
+        QScrollArea,
+        QSizePolicy,
+        QSlider,
+        QStackedWidget,
+        QVBoxLayout,
+        QWidget,
+    )
+
+    import RC_BlurXTerminator as mod_bxt
+    import RC_NoiseXTerminator as mod_nxt
+    import RC_StarXTerminator as mod_sxt
+    import RC_Astro_Narrowband_Suite as mod_suite
+
+    class HistogramSparkWidget(QWidget):
+        """Custom-painted 72-bin logarithmic astronomical histogram sparkline (Before vs After)."""
+
+        def __init__(self, parent: Optional[QWidget] = None) -> None:
+            super().__init__(parent)
+            self.setMinimumSize(175, 52)
+            self.setMaximumHeight(58)
+            self._hist_before: Optional[np.ndarray] = None
+            self._hist_after: Optional[np.ndarray] = None
+            self._theme = "obsidian"
+
+        def set_histograms(
+            self,
+            h_before: Optional[np.ndarray],
+            h_after: Optional[np.ndarray] = None,
+            theme: str = "obsidian",
+        ) -> None:
+            self._hist_before = h_before
+            self._hist_after = h_after
+            self._theme = theme
+            self.update()
+
+        def paintEvent(self, _event: Any) -> None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            r = QRectF(1, 1, self.width() - 2, self.height() - 2)
+
+            bg_col = "#0d0406" if self._theme == "night_red" else ("#f1f5f9" if self._theme == "daylight" else "#080d17")
+            bd_col = "#3b1219" if self._theme == "night_red" else ("#cbd5e1" if self._theme == "daylight" else "#1e2d47")
+            p.fillRect(r, QColor(bg_col))
+            p.setPen(QPen(QColor(bd_col), 1.0))
+            p.drawRoundedRect(r, 6, 6)
+
+            if self._hist_before is None:
+                p.setPen(QColor("#64748b"))
+                p.setFont(QFont("Microsoft YaHei UI", 8))
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, "MTF 直方图待命")
+                return
+
+            def _draw_curve(h_arr: np.ndarray, line_hex: str, fill_top_hex: str) -> None:
+                n = len(h_arr)
+                if n < 2:
+                    return
+                pad_x, pad_y = 6.0, 6.0
+                w_eff = r.width() - 2 * pad_x
+                h_eff = r.height() - 2 * pad_y - 8
+                base_y = r.bottom() - pad_y
+
+                fill_path = QPainterPath()
+                line_path = QPainterPath()
+                fill_path.moveTo(r.left() + pad_x, base_y)
+                for i, val in enumerate(h_arr):
+                    x = r.left() + pad_x + (i / float(n - 1)) * w_eff
+                    y = base_y - float(np.clip(val, 0.0, 1.0)) * h_eff
+                    if i == 0:
+                        line_path.moveTo(x, y)
+                    else:
+                        line_path.lineTo(x, y)
+                    fill_path.lineTo(x, y)
+                fill_path.lineTo(r.left() + pad_x + w_eff, base_y)
+                fill_path.closeSubpath()
+
+                grad = QLinearGradient(0, r.top(), 0, r.bottom())
+                c_top = QColor(fill_top_hex)
+                c_top.setAlpha(105)
+                c_bot = QColor(fill_top_hex)
+                c_bot.setAlpha(8)
+                grad.setColorAt(0.0, c_top)
+                grad.setColorAt(1.0, c_bot)
+                p.fillPath(fill_path, grad)
+                p.setPen(QPen(QColor(line_hex), 1.5))
+                p.drawPath(line_path)
+
+            c1 = "#ff4d6d" if self._theme == "night_red" else "#38bdf8"
+            c2 = "#ffb703" if self._theme == "night_red" else "#00e676"
+            _draw_curve(self._hist_before, c1, c1)
+            if self._hist_after is not None:
+                _draw_curve(self._hist_after, c2, c2)
+
+            p.setPen(QColor("#94a3b8"))
+            p.setFont(QFont("Microsoft YaHei UI", 7, QFont.Weight.Bold))
+            lbl = "MTF 对数直方图 (绿: AI后)" if self._hist_after is not None else "MTF 对数直方图 (原片)"
+            p.drawText(r.adjusted(7, 3, -6, 0), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, lbl)
+
+    class SplitCompareViewport(QWidget):
+        """Interactive Before/After Curtain Split-Screen Astronomical Canvas + 3x Twin Loupe."""
+
+        def __init__(self, parent: Optional[QWidget] = None) -> None:
+            super().__init__(parent)
+            self.setMinimumSize(460, 410)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.setMouseTracking(True)
+
+            self._raw_before: Optional[np.ndarray] = None
+            self._raw_after: Optional[np.ndarray] = None
+            self._u8_before: Optional[np.ndarray] = None
+            self._u8_after: Optional[np.ndarray] = None
+            self._qimg_before: Optional[QImage] = None
+            self._qimg_after: Optional[QImage] = None
+
+            self._apply_stf: bool = True
+            self._show_loupe: bool = True
+            self._blink_before_only: bool = False
+            self._split_ratio: float = 0.52
+            self._loupe_norm_yx: Tuple[float, float] = (0.42, 0.36)
+            self._dragging_split: bool = False
+            self._dragging_loupe: bool = False
+            self._theme: str = "obsidian"
+            self._stage_caption: str = ""
+
+        def set_theme(self, theme: str) -> None:
+            self._theme = theme
+            self.update()
+
+        def set_stf_enabled(self, enabled: bool) -> None:
+            self._apply_stf = bool(enabled)
+            self._rebuild_qimages()
+            self.update()
+
+        def set_loupe_enabled(self, enabled: bool) -> None:
+            self._show_loupe = bool(enabled)
+            self.update()
+
+        def set_blink_original(self, blink_orig: bool) -> None:
+            self._blink_before_only = bool(blink_orig)
+            self.update()
+
+        def set_images(
+            self,
+            before_arr: Optional[np.ndarray],
+            after_arr: Optional[np.ndarray] = None,
+            stage_caption: str = "",
+        ) -> None:
+            self._raw_before = before_arr
+            self._raw_after = after_arr
+            self._stage_caption = stage_caption
+            self._rebuild_qimages()
+            self.update()
+
+        def _rebuild_qimages(self) -> None:
+            if self._raw_before is None:
+                self._u8_before = None
+                self._qimg_before = None
+            else:
+                u8 = _prepare_display_rgb_uint8(self._raw_before, apply_stf=self._apply_stf)
+                self._u8_before = u8
+                h, w, _ = u8.shape
+                self._qimg_before = QImage(u8.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+
+            if self._raw_after is None:
+                self._u8_after = None
+                self._qimg_after = None
+            else:
+                u8a = _prepare_display_rgb_uint8(self._raw_after, apply_stf=self._apply_stf)
+                self._u8_after = u8a
+                h, w, _ = u8a.shape
+                self._qimg_after = QImage(u8a.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+
+        def _compute_fit_rect(self) -> QRectF:
+            pad = 10.0
+            avail_w = max(10.0, self.width() - 2 * pad)
+            avail_h = max(10.0, self.height() - 2 * pad)
+            if self._qimg_before is None or self._qimg_before.width() <= 0 or self._qimg_before.height() <= 0:
+                return QRectF(pad, pad, avail_w, avail_h)
+            iw = float(self._qimg_before.width())
+            ih = float(self._qimg_before.height())
+            scale = min(avail_w / iw, avail_h / ih)
+            dw, dh = iw * scale, ih * scale
+            return QRectF(pad + (avail_w - dw) * 0.5, pad + (avail_h - dh) * 0.5, dw, dh)
+
+        def mousePressEvent(self, ev: Any) -> None:
+            if self._qimg_before is None:
+                return
+            img_r = self._compute_fit_rect()
+            pos = ev.position()
+            if not img_r.contains(pos):
+                return
+            if self._qimg_after is not None and not self._blink_before_only:
+                split_x = img_r.left() + self._split_ratio * img_r.width()
+                if abs(pos.x() - split_x) <= 22.0 or ev.button() == Qt.MouseButton.LeftButton:
+                    if abs(pos.x() - split_x) <= 26.0:
+                        self._dragging_split = True
+                    else:
+                        # Left-click anywhere moves both loupe inspection center & split curtain smoothly
+                        self._loupe_norm_yx = (
+                            float(np.clip((pos.y() - img_r.top()) / max(img_r.height(), 1.0), 0.08, 0.92)),
+                            float(np.clip((pos.x() - img_r.left()) / max(img_r.width(), 1.0), 0.08, 0.92)),
+                        )
+                        self._dragging_loupe = True
+                    self.update()
+                    return
+            self._loupe_norm_yx = (
+                float(np.clip((pos.y() - img_r.top()) / max(img_r.height(), 1.0), 0.08, 0.92)),
+                float(np.clip((pos.x() - img_r.left()) / max(img_r.width(), 1.0), 0.08, 0.92)),
+            )
+            self._dragging_loupe = True
+            self.update()
+
+        def mouseMoveEvent(self, ev: Any) -> None:
+            if self._qimg_before is None:
+                return
+            img_r = self._compute_fit_rect()
+            pos = ev.position()
+            if self._dragging_split and img_r.width() > 1:
+                self._split_ratio = float(np.clip((pos.x() - img_r.left()) / img_r.width(), 0.03, 0.97))
+                self.update()
+            elif self._dragging_loupe and img_r.width() > 1 and img_r.height() > 1:
+                self._loupe_norm_yx = (
+                    float(np.clip((pos.y() - img_r.top()) / img_r.height(), 0.08, 0.92)),
+                    float(np.clip((pos.x() - img_r.left()) / img_r.width(), 0.08, 0.92)),
+                )
+                self.update()
+            elif self._qimg_after is not None and not self._blink_before_only:
+                split_x = img_r.left() + self._split_ratio * img_r.width()
+                if abs(pos.x() - split_x) <= 16.0 and img_r.top() <= pos.y() <= img_r.bottom():
+                    self.setCursor(Qt.CursorShape.SplitHCursor)
+                else:
+                    self.setCursor(Qt.CursorShape.CrossCursor)
+
+        def mouseReleaseEvent(self, _ev: Any) -> None:
+            self._dragging_split = False
+            self._dragging_loupe = False
+
+        def paintEvent(self, _ev: Any) -> None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+            bg_hex = "#070204" if self._theme == "night_red" else ("#e2e8f0" if self._theme == "daylight" else "#060a12")
+            accent_hex = "#ff3b4e" if self._theme == "night_red" else ("#0284c7" if self._theme == "daylight" else "#00e5ff")
+            p.fillRect(self.rect(), QColor(bg_hex))
+
+            img_r = self._compute_fit_rect()
+            if self._qimg_before is None:
+                p.setPen(QPen(QColor("#22314d"), 1.5, Qt.PenStyle.DashLine))
+                p.drawRoundedRect(img_r, 10, 10)
+                p.setPen(QColor("#8ba1c4"))
+                p.setFont(QFont("Microsoft YaHei UI", 12, QFont.Weight.Bold))
+                p.drawText(
+                    img_r,
+                    Qt.AlignmentFlag.AlignCenter,
+                    "🌌 尚未加载深空 FITS 图像\n\n请在 Siril 1.4 中打开 .fit 图像后点击上方「刷新图像」\n或直接点击右上角「打开本地 .FIT」进行独立预览测试",
+                )
+                return
+
+            has_compare = (self._qimg_after is not None) and (not self._blink_before_only)
+            if not has_compare:
+                p.drawImage(img_r, self._qimg_before)
+            else:
+                split_x = img_r.left() + self._split_ratio * img_r.width()
+                # Left curtain: BEFORE
+                p.save()
+                p.setClipRect(QRectF(img_r.left(), img_r.top(), split_x - img_r.left(), img_r.height()))
+                p.drawImage(img_r, self._qimg_before)
+                p.restore()
+
+                # Right curtain: AFTER
+                p.save()
+                p.setClipRect(QRectF(split_x, img_r.top(), img_r.right() - split_x, img_r.height()))
+                p.drawImage(img_r, self._qimg_after)
+                p.restore()
+
+                # Glowing vertical curtain divider & drag pill handle
+                p.setPen(QPen(QColor(accent_hex), 2.0))
+                p.drawLine(QPointF(split_x, img_r.top()), QPointF(split_x, img_r.bottom()))
+
+                hy = img_r.top() + img_r.height() * 0.5
+                h_rect = QRectF(split_x - 20, hy - 14, 40, 28)
+                hp = QPainterPath()
+                hp.addRoundedRect(h_rect, 14, 14)
+                p.fillPath(hp, QColor(10, 16, 28, 232))
+                p.setPen(QPen(QColor(accent_hex), 1.8))
+                p.drawPath(hp)
+
+                # Vector left/right chevrons inside the curtain drag pill (100% font-independent & Retina crisp)
+                chev_pen = QPen(QColor("#ffffff"), 2.0)
+                chev_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                chev_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                p.setPen(chev_pen)
+                p.drawLine(QPointF(split_x - 6, hy - 4.5), QPointF(split_x - 10.5, hy))
+                p.drawLine(QPointF(split_x - 10.5, hy), QPointF(split_x - 6, hy + 4.5))
+                p.drawLine(QPointF(split_x + 6, hy - 4.5), QPointF(split_x + 10.5, hy))
+                p.drawLine(QPointF(split_x + 10.5, hy), QPointF(split_x + 6, hy + 4.5))
+
+                # Floating corner badges (BEFORE / AFTER)
+                b1 = QRectF(img_r.left() + 10, img_r.top() + 10, 124, 24)
+                p.fillRect(b1, QColor(9, 13, 22, 208))
+                p.setPen(QPen(QColor("#475569"), 1.0))
+                p.drawRect(b1)
+                p.setPen(QColor("#e2e8f0"))
+                p.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
+                p.drawText(b1, Qt.AlignmentFlag.AlignCenter, "‹ 原始输入 BEFORE")
+
+                b2 = QRectF(img_r.right() - 172, img_r.top() + 10, 162, 24)
+                p.fillRect(b2, QColor(6, 40, 34, 220) if self._theme != "night_red" else QColor(48, 10, 18, 225))
+                after_col = "#00e676" if self._theme != "night_red" else "#ff8fa0"
+                p.setPen(QPen(QColor(after_col), 1.0))
+                p.drawRect(b2)
+                p.setPen(QColor(after_col))
+                txt_after = f"AI 预览 ({self._stage_caption}) ›" if self._stage_caption else "AI 处理后 AFTER ›"
+                p.drawText(b2, Qt.AlignmentFlag.AlignCenter, txt_after)
+
+            # Outer subtle frame border
+            p.setPen(QPen(QColor("#263858" if self._theme != "night_red" else "#4a121b"), 1.3))
+            p.drawRect(img_r)
+
+            # 3x Nearest-Neighbor Pixel-Peeping Loupe Callout
+            if self._show_loupe and self._u8_before is not None:
+                H, W, _ = self._u8_before.shape
+                rsz = max(24, min(64, min(H, W) // 7))
+                cy = int(round(self._loupe_norm_yx[0] * H))
+                cx = int(round(self._loupe_norm_yx[1] * W))
+                ry = max(0, min(H - rsz, cy - rsz // 2))
+                rx = max(0, min(W - rsz, cx - rsz // 2))
+
+                # Draw target reticle on main canvas
+                sx = img_r.left() + (rx / float(W)) * img_r.width()
+                sy = img_r.top() + (ry / float(H)) * img_r.height()
+                sw = (rsz / float(W)) * img_r.width()
+                sh = (rsz / float(H)) * img_r.height()
+                p.setPen(QPen(QColor(accent_hex), 1.5, Qt.PenStyle.DashLine))
+                p.drawRect(QRectF(sx, sy, sw, sh))
+
+                box_sz = 114.0
+                margin = 10.0
+                c_b = np.ascontiguousarray(self._u8_before[ry : ry + rsz, rx : rx + rsz])
+                qb = QImage(c_b.data, rsz, rsz, 3 * rsz, QImage.Format.Format_RGB888).copy()
+                qb_3x = qb.scaled(int(box_sz), int(box_sz), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+
+                if self._u8_after is not None and self._u8_after.shape == self._u8_before.shape:
+                    # Twin side-by-side 3x comparison callout (Before 3x | After 3x)
+                    ix1 = img_r.right() - 2 * box_sz - margin - 6
+                    iy = img_r.bottom() - box_sz - margin
+                    r_l1 = QRectF(ix1, iy, box_sz, box_sz)
+                    r_l2 = QRectF(ix1 + box_sz + 6, iy, box_sz, box_sz)
+
+                    c_a = np.ascontiguousarray(self._u8_after[ry : ry + rsz, rx : rx + rsz])
+                    qa = QImage(c_a.data, rsz, rsz, 3 * rsz, QImage.Format.Format_RGB888).copy()
+                    qa_3x = qa.scaled(int(box_sz), int(box_sz), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+
+                    p.drawImage(r_l1, qb_3x)
+                    p.drawImage(r_l2, qa_3x)
+
+                    p.setPen(QPen(QColor("#94a3b8"), 1.8))
+                    p.drawRect(r_l1)
+                    p.setPen(QPen(QColor("#00e676" if self._theme != "night_red" else "#ff6b7a"), 2.0))
+                    p.drawRect(r_l2)
+
+                    p.fillRect(QRectF(r_l1.x(), r_l1.y(), box_sz, 18), QColor(8, 12, 20, 215))
+                    p.setPen(QColor("#cbd5e1"))
+                    p.setFont(QFont("Microsoft YaHei UI", 7, QFont.Weight.Bold))
+                    p.drawText(QRectF(r_l1.x() + 4, r_l1.y(), box_sz - 8, 18), Qt.AlignmentFlag.AlignVCenter, "3× 原片像素")
+
+                    p.fillRect(QRectF(r_l2.x(), r_l2.y(), box_sz, 18), QColor(6, 36, 28, 220))
+                    p.setPen(QColor("#69f0ae" if self._theme != "night_red" else "#ff8fa0"))
+                    p.drawText(QRectF(r_l2.x() + 4, r_l2.y(), box_sz - 8, 18), Qt.AlignmentFlag.AlignVCenter, "3× AI 处理后")
+                else:
+                    ix1 = img_r.right() - box_sz - margin
+                    iy = img_r.bottom() - box_sz - margin
+                    r_l1 = QRectF(ix1, iy, box_sz, box_sz)
+                    p.drawImage(r_l1, qb_3x)
+                    p.setPen(QPen(QColor(accent_hex), 1.8))
+                    p.drawRect(r_l1)
+                    p.fillRect(QRectF(r_l1.x(), r_l1.y(), box_sz, 18), QColor(8, 12, 20, 215))
+                    p.setPen(QColor(accent_hex))
+                    p.setFont(QFont("Microsoft YaHei UI", 7, QFont.Weight.Bold))
+                    p.drawText(QRectF(r_l1.x() + 4, r_l1.y(), box_sz - 8, 18), Qt.AlignmentFlag.AlignVCenter, "3× 像素放大镜 (点击移动)")
+
+    class PresetChipBar(QWidget):
+        """Modern 1-click pill chip selector arranged in a clean responsive multi-row grid."""
+
+        chip_clicked = pyqtSignal(str)
+
+        def __init__(self, chip_specs: List[Tuple[str, str]], cols: int = 3, parent: Optional[QWidget] = None) -> None:
+            super().__init__(parent)
+            lay = QGridLayout(self)
+            lay.setContentsMargins(0, 2, 0, 0)
+            lay.setHorizontalSpacing(6)
+            lay.setVerticalSpacing(6)
+            self._group = QButtonGroup(self)
+            self._group.setExclusive(True)
+            self._buttons: Dict[str, QPushButton] = {}
+
+            for idx_c, (short_lbl, full_preset_key) in enumerate(chip_specs):
+                btn = QPushButton(short_lbl)
+                btn.setObjectName("PresetChip")
+                btn.setCheckable(True)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda _checked=False, k=full_preset_key: self.chip_clicked.emit(k))
+                self._group.addButton(btn)
+                self._buttons[full_preset_key] = btn
+                lay.addWidget(btn, idx_c // cols, idx_c % cols)
+
+        def sync_active_key(self, full_preset_key: str) -> None:
+            self._group.setExclusive(False)
+            for k, b in self._buttons.items():
+                b.setChecked(k == full_preset_key)
+            self._group.setExclusive(True)
+
+    class StudioPipelineWorker(QThread):
+        """Non-blocking background neural worker for ROI previews & sequential full-image pipelines."""
+
+        progress = pyqtSignal(str, float)
+        finished_ok = pyqtSignal(object, object, dict, float)
+        cancelled = pyqtSignal()
+        failed = pyqtSignal(str, str)
+
+        def __init__(
+            self,
+            stages: List[str],
+            image: np.ndarray,
+            fits_ctx: Any,
+            bxt_params: BlurXParams,
+            sxt_params: StarXParams,
+            nxt_params: NoiseXParams,
+            siril_stars: Optional[list] = None,
+            is_roi: bool = False,
+            stage_offset: int = 0,
+            total_stages: int = 1,
+            parent: Optional[QWidget] = None,
+        ) -> None:
+            super().__init__(parent)
+            self._stages = stages
+            self._image = image
+            self._ctx = fits_ctx
+            self._bxt = bxt_params
+            self._sxt = sxt_params
+            self._nxt = nxt_params
+            self._stars = siril_stars
+            self._is_roi = is_roi
+            self._offset = stage_offset
+            self._total = max(1, total_stages)
+            self._cancel = False
+
+        def request_cancel(self) -> None:
+            self._cancel = True
+
+        def _is_cancelled(self) -> bool:
+            return self._cancel
+
+        def run(self) -> None:
+            t0 = time.perf_counter()
+            try:
+                cur = self._image
+                stars_out = None
+                merged: Dict[str, Any] = {}
+                denom = len(self._stages) if self._is_roi else self._total
+
+                for i, st in enumerate(self._stages):
+                    if self._cancel:
+                        self.cancelled.emit()
+                        return
+                    b_idx = i if self._is_roi else (self._offset + i)
+
+                    def _mk_cb(tag: str, idx_val: int, d_val: int):
+                        def _cb(msg: str, frac: float) -> None:
+                            overall = (idx_val + float(np.clip(frac, 0.0, 1.0))) / max(1, d_val)
+                            pref = f"[{idx_val + 1}/{d_val} {tag}] " if d_val > 1 else f"[{tag}] "
+                            self.progress.emit(pref + str(msg), overall)
+                        return _cb
+
+                    if st == "bxt":
+                        cur, info = run_blurx(
+                            cur,
+                            params=self._bxt,
+                            fits_ctx=self._ctx,
+                            siril_stars=None if self._is_roi else self._stars,
+                            progress_cb=_mk_cb("BlurX", b_idx, denom),
+                            cancel_cb=self._is_cancelled,
+                        )
+                        if isinstance(info, dict):
+                            merged.update(info)
+                    elif st == "sxt":
+                        sp = replace(self._sxt, generate_stars=False) if self._is_roi else self._sxt
+                        cur, stars_out, info = run_starx(
+                            cur,
+                            params=sp,
+                            fits_ctx=self._ctx,
+                            progress_cb=_mk_cb("StarX", b_idx, denom),
+                            cancel_cb=self._is_cancelled,
+                        )
+                        if isinstance(info, dict):
+                            merged.update(info)
+                    elif st == "nxt":
+                        cur, info = run_noisex(
+                            cur,
+                            params=self._nxt,
+                            fits_ctx=self._ctx,
+                            progress_cb=_mk_cb("NoiseX", b_idx, denom),
+                            cancel_cb=self._is_cancelled,
+                        )
+                        if isinstance(info, dict):
+                            merged.update(info)
+
+                if self._cancel:
+                    self.cancelled.emit()
+                    return
+                self.finished_ok.emit(cur, stars_out, merged, time.perf_counter() - t0)
+            except Exception as exc:
+                if self._cancel or "cancel" in str(exc).lower():
+                    self.cancelled.emit()
+                else:
+                    self.failed.emit(str(exc), traceback.format_exc())
+
+    class NebulaGlassStudioWindow(QMainWindow):
+        """Flagship 2-Column Split-Screen Astronomical AI Studio Workstation for Siril 1.4.x."""
+
+        def __init__(self, siril: Any, start_tab: int = 3) -> None:
+            super().__init__()
+            self.siril = siril
+            self._theme_cycle = ["obsidian", "night_red", "daylight"]
+            self._theme_idx = 0
+            if siril is not None and not mod_bxt.detect_siril_dark_theme(siril):
+                self._theme_idx = 2
+
+            self.orig_pixels: Optional[np.ndarray] = None
+            self.viewport_pixels: Optional[np.ndarray] = None
+            self.keywords: Any = None
+            self.header_obj: Any = None
+            self.header_str: Optional[str] = None
+            self.filename: Optional[str] = None
+            self.fits_ctx: Optional[FITSContext] = None
+            self.cached_siril_stars: Optional[list] = None
+            self.preview_active: bool = False
+            self._standalone_meta: dict = {}
+
+            self._worker: Optional[StudioPipelineWorker] = None
+            self._exec_kind: str = "roi"
+            self._pipeline_queue: List[str] = []
+            self._pipeline_total: int = 0
+            self._pipeline_step_idx: int = 0
+            self._pipeline_t0: float = 0.0
+            self._current_stage: str = ""
+            self._roi_paste_box: Optional[Tuple[int, int, int, int]] = None
+            self._roi_trim_box: Optional[Tuple[int, int, int, int]] = None
+            self._last_siril_prog_t: float = 0.0
+
+            self.setWindowTitle("SC_Astra v4 — NebulaGlass 深空窄带 AI 工作台 (Siril 1.4 • Windows CUDA & Mac M-Series)")
+            self.resize(1360, 830)
+            self.setMinimumSize(1140, 710)
+
+            central = QWidget()
+            central.setObjectName("StudioRoot")
+            self.setCentralWidget(central)
+            outer = QVBoxLayout(central)
+            outer.setContentsMargins(14, 12, 14, 12)
+            outer.setSpacing(10)
+
+            # =================================================================
+            # 1. TOP TELEMETRY & HISTOGRAM HUD BAR
+            # =================================================================
+            hdr_card = QFrame()
+            hdr_card.setObjectName("HeaderBar")
+            hdr_lay = QHBoxLayout(hdr_card)
+            hdr_lay.setContentsMargins(14, 10, 14, 10)
+            hdr_lay.setSpacing(14)
+
+            # Brand + Filter & Device Badges
+            brand_col = QVBoxLayout()
+            brand_col.setSpacing(4)
+            title_row = QHBoxLayout()
+            title_row.setSpacing(8)
+            self.lbl_title = QLabel("✦ SC_Astra v4")
+            self.lbl_title.setObjectName("StudioTitle")
+            self.lbl_filter_pill = QLabel("FILTER: --")
+            self.lbl_device_pill = QLabel("GPU: Probing...")
+            self.lbl_device_pill.setObjectName("DeviceBadge")
+            title_row.addWidget(self.lbl_title)
+            title_row.addWidget(self.lbl_filter_pill)
+            title_row.addWidget(self.lbl_device_pill)
+            title_row.addStretch(1)
+
+            self.lbl_sub = QLabel("NebulaGlass Studio • ASI294MM Pro 窄带专调 • 40万切片 v4 • CUDA / Mac M芯片 MPS")
+            self.lbl_sub.setObjectName("StudioSub")
+            brand_col.addLayout(title_row)
+            brand_col.addWidget(self.lbl_sub)
+            hdr_lay.addLayout(brand_col, 2)
+
+            # 4 Compact Sensor Telemetry Readouts
+            tele_grid = QGridLayout()
+            tele_grid.setHorizontalSpacing(12)
+            tele_grid.setVerticalSpacing(2)
+            self.val_cam = QLabel("--")
+            self.val_dim = QLabel("--")
+            self.val_gain = QLabel("--")
+            self.val_noise = QLabel("--")
+            for col_i, (k_txt, v_lbl) in enumerate(
+                [
+                    ("传感器 & 量子效率", self.val_cam),
+                    ("画幅 & 数据态", self.val_dim),
+                    ("增益 & 曝光堆栈", self.val_gain),
+                    ("背景噪声 σ", self.val_noise),
+                ]
+            ):
+                kl = QLabel(k_txt)
+                kl.setObjectName("MetricKey")
+                v_lbl.setObjectName("MetricVal")
+                tele_grid.addWidget(kl, 0, col_i)
+                tele_grid.addWidget(v_lbl, 1, col_i)
+            hdr_lay.addLayout(tele_grid, 3)
+
+            # Live Logarithmic MTF Histogram Sparkline
+            self.hist_spark = HistogramSparkWidget()
+            hdr_lay.addWidget(self.hist_spark)
+
+            # Utility Buttons (Reload Siril / Open Local FITS / Cycle Studio Theme)
+            util_col = QVBoxLayout()
+            util_col.setSpacing(5)
+            u_top = QHBoxLayout()
+            u_top.setSpacing(5)
+            self.btn_reload = QPushButton("↻ 刷新 Siril")
+            self.btn_reload.setToolTip("重新从 Siril 当前活动视口读取 FITS 图像与星点信息")
+            self.btn_open_fits = QPushButton("＋ 打开 .FIT")
+            self.btn_open_fits.setToolTip("独立加载本地 .fit / .fits 文件进行对比测试")
+            u_top.addWidget(self.btn_reload)
+            u_top.addWidget(self.btn_open_fits)
+
+            self.btn_theme = QPushButton("✦ 主题: 深空黑曜石")
+            self.btn_theme.setToolTip("一键切换：深空黑曜石 / 暗夜红光护眼 / 极简星光白")
+            util_col.addLayout(u_top)
+            util_col.addWidget(self.btn_theme)
+            hdr_lay.addLayout(util_col)
+
+            outer.addWidget(hdr_card)
+
+            # =================================================================
+            # 2. MAIN 2-COLUMN WORKSPACE: LEFT CONTROL DECK | RIGHT SPLIT VIEWPORT
+            # =================================================================
+            body = QHBoxLayout()
+            body.setSpacing(12)
+
+            # ---------------- LEFT COLUMN: CONTROL DECK ----------------
+            left_col = QVBoxLayout()
+            left_col.setSpacing(9)
+
+            # Segmented Glass Navigation Rail
+            nav_frame = QFrame()
+            nav_frame.setObjectName("NavRail")
+            nav_lay = QHBoxLayout(nav_frame)
+            nav_lay.setContentsMargins(5, 5, 5, 5)
+            nav_lay.setSpacing(4)
+
+            self.nav_group = QButtonGroup(self)
+            self.nav_group.setExclusive(True)
+            self.nav_btns: List[QPushButton] = []
+            nav_specs = [
+                ("✦ BlurX 反卷积", 0),
+                ("★ StarX 无损去星", 1),
+                ("◆ NoiseX 窄带降噪", 2),
+                ("▶ 一键全流程", 3),
+            ]
+            for lbl, idx_val in nav_specs:
+                b = QPushButton(lbl)
+                b.setObjectName("NavPill")
+                b.setCheckable(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda _c=False, iv=idx_val: self._switch_tab(iv))
+                self.nav_group.addButton(b, idx_val)
+                self.nav_btns.append(b)
+                nav_lay.addWidget(b, 1)
+            left_col.addWidget(nav_frame)
+
+            # Stacked Tool Panels inside clean scrollable glass deck
+            self.stack = QStackedWidget()
+            self._build_page_blurx()
+            self._build_page_starx()
+            self._build_page_noisex()
+            self._build_page_pipeline()
+
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setFixedWidth(545)
+            scroll.setWidget(self.stack)
+            left_col.addWidget(scroll, 1)
+
+            body.addLayout(left_col, 0)
+
+            # ---------------- RIGHT COLUMN: SPLIT-SCREEN VIEWPORT ----------------
+            right_card = QFrame()
+            right_card.setObjectName("ViewportFrame")
+            right_lay = QVBoxLayout(right_card)
+            right_lay.setContentsMargins(10, 8, 10, 10)
+            right_lay.setSpacing(6)
+
+            vp_bar = QHBoxLayout()
+            vp_bar.setSpacing(8)
+            vp_title = QLabel("✦ 交互式前后拉帘对比视口 (拖动分隔线对比 • 点击画面移动 3× 放大镜)")
+            vp_title.setObjectName("SectionTitle")
+            vp_bar.addWidget(vp_title)
+            vp_bar.addStretch(1)
+
+            self.chk_stf = QCheckBox("Auto-STF 屏幕拉伸")
+            self.chk_stf.setChecked(True)
+            self.chk_stf.setToolTip("仅用于屏幕可视化暗弱线性星云，绝不改动底层 32-bit FITS 线性像素值")
+            self.chk_loupe = QCheckBox("3× 双联放大镜")
+            self.chk_loupe.setChecked(True)
+            self.btn_blink = QPushButton("按住看原片 (Blink)")
+            self.btn_blink.setToolTip("按住鼠标瞬间切换全屏原始输入，松开恢复前后对比 (Blink Compare)")
+
+            vp_bar.addWidget(self.chk_stf)
+            vp_bar.addWidget(self.chk_loupe)
+            vp_bar.addWidget(self.btn_blink)
+            right_lay.addLayout(vp_bar)
+
+            self.viewport = SplitCompareViewport()
+            right_lay.addWidget(self.viewport, 1)
+
+            body.addWidget(right_card, 1)
+            outer.addLayout(body, 1)
+
+            # =================================================================
+            # 3. BOTTOM PROGRESS & ACTION COMMAND DECK
+            # =================================================================
+            bot_lay = QHBoxLayout()
+            bot_lay.setSpacing(10)
+
+            self.btn_preview = QPushButton("✦ 极速预览拉帘对比")
+            self.btn_preview.setObjectName("PreviewActionBtn")
+            self.btn_reset = QPushButton("↺ 恢复原图")
+            self.btn_reset.setEnabled(False)
+
+            self.progress_bar = QProgressBar()
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat("就绪 • SC_Astra v4 Ready")
+
+            self.btn_cancel = QPushButton("■ 中止")
+            self.btn_cancel.setObjectName("DangerBtn")
+            self.btn_cancel.setEnabled(False)
+
+            self.btn_apply = QPushButton("▶ 应用到全图")
+            self.btn_apply.setObjectName("ApplyActionBtn")
+            self.btn_close = QPushButton("关闭")
+
+            bot_lay.addWidget(self.btn_preview)
+            bot_lay.addWidget(self.btn_reset)
+            bot_lay.addWidget(self.progress_bar, 1)
+            bot_lay.addWidget(self.btn_cancel)
+            bot_lay.addWidget(self.btn_apply)
+            bot_lay.addWidget(self.btn_close)
+            outer.addLayout(bot_lay)
+
+            # Wire global UI events
+            self.btn_theme.clicked.connect(self._cycle_theme)
+            self.btn_reload.clicked.connect(lambda: self._reload_from_siril(initial=False))
+            self.btn_open_fits.clicked.connect(self._open_local_fits_dialog)
+            self.chk_stf.toggled.connect(self.viewport.set_stf_enabled)
+            self.chk_loupe.toggled.connect(self.viewport.set_loupe_enabled)
+            self.btn_blink.pressed.connect(lambda: self.viewport.set_blink_original(True))
+            self.btn_blink.released.connect(lambda: self.viewport.set_blink_original(False))
+
+            self.btn_preview.clicked.connect(self._on_preview_clicked)
+            self.btn_reset.clicked.connect(lambda: self._restore_original_preview(silent=False))
+            self.btn_cancel.clicked.connect(self._cancel_worker)
+            self.btn_apply.clicked.connect(self._on_apply_clicked)
+            self.btn_close.clicked.connect(self.close)
+
+            self._apply_current_theme()
+            self._switch_tab(start_tab)
+
+            if standalone_fits_path and Path(standalone_fits_path).is_file():
+                self._load_standalone_fits(standalone_fits_path)
+            elif self.siril is not None:
+                self._reload_from_siril(initial=True)
+            else:
+                self._refresh_hud_labels()
+
+        # -----------------------------------------------------------------
+        # Tool Pages Construction (Reusing verified panel logic with modern glass styling)
+        # -----------------------------------------------------------------
+        def _wrap_glass_page(self, heading: str, desc: str, chips: PresetChipBar, inner_panel: QWidget) -> QWidget:
+            page = QWidget()
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(2, 2, 4, 2)
+            lay.setSpacing(8)
+
+            card = QFrame()
+            card.setObjectName("GlassCard")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(12, 10, 12, 10)
+            c_lay.setSpacing(6)
+            h_lbl = QLabel(heading)
+            h_lbl.setObjectName("SectionTitle")
+            d_lbl = QLabel(desc)
+            d_lbl.setObjectName("StudioSub")
+            d_lbl.setWordWrap(True)
+            c_lay.addWidget(h_lbl)
+            c_lay.addWidget(d_lbl)
+            c_lay.addWidget(chips)
+            lay.addWidget(card)
+
+            # Update GPU checkbox & compact overly wide labels so left scroll pane fits 545px cleanly
+            gpu_lbl = get_accelerator_checkbox_label()
+            if hasattr(inner_panel, "chk_use_gpu"):
+                inner_panel.chk_use_gpu.setText(gpu_lbl)
+                inner_panel.chk_use_gpu.toggled.connect(self._refresh_hud_labels)
+            if hasattr(inner_panel, "chk_correct_only"):
+                inner_panel.chk_correct_only.setText("仅修正边缘彗差与导星拖线，不额外缩星 (Correct Only)")
+            if hasattr(inner_panel, "chk_large_overlap"):
+                inner_panel.chk_large_overlap.setText("大重叠 128px + 64px 宏观背景上下文 (完整剥离 OIII 大光晕)")
+            for gb in inner_panel.findChildren(QWidget):
+                if gb.__class__.__name__ == "QGroupBox":
+                    t_gb = gb.title()
+                    for em in ("🎯 ", "🌌 ", "⚡ "):
+                        t_gb = t_gb.replace(em, "✦ ")
+                    gb.setTitle(t_gb)
+
+            inner_panel.setMaximumWidth(522)
+            lay.addWidget(inner_panel)
+            lay.addStretch(1)
+            return page
+
+        def _build_page_blurx(self) -> None:
+            bxt_qt = mod_bxt.get_qt_Exports()
+            self.bxt_panel = bxt_qt["BlurXConfigPanel"]()
+            self.bxt_chips = PresetChipBar(
+                [
+                    ("Ha 尘埃锐化", "ASI294MM Ha 高对比锐化 (Ha Crisp Pillars)"),
+                    ("OIII 缩星消晕", "ASI294MM OIII 缩星消光晕 (OIII Halo Tighten)"),
+                    ("SII 弱光保护", "ASI294MM SII 弱信噪保护 (SII Low-SNR Safe)"),
+                    ("仅修彗差", "仅修正像差/彗差 (Correct Only)"),
+                    ("均衡默认", "默认窄带均衡 (Default Narrowband Balanced)"),
+                ],
+                cols=3,
+            )
+            self.bxt_chips.chip_clicked.connect(self.bxt_panel.preset_combo.setCurrentText)
+            self.bxt_panel.preset_combo.currentTextChanged.connect(self.bxt_chips.sync_active_key)
+            self.bxt_panel.auto_preset_btn.clicked.connect(lambda: self._auto_match_single(self.bxt_panel))
+            self.bxt_panel.params_changed.connect(self._update_pipeline_cards)
+            self.bxt_chips.sync_active_key(self.bxt_panel.preset_combo.currentText())
+
+            page = self._wrap_glass_page(
+                "✦ BlurXTerminator v4 — 空间可变 PSF 盲反卷积与星点修圆",
+                "逐网格拟合椭圆 Moffat 点扩散函数，一键修复视场边缘彗差/三叶像差/导星拖线并锐化博克球尘埃柱。",
+                self.bxt_chips,
+                self.bxt_panel,
+            )
+            self.stack.addWidget(page)
+
+        def _build_page_starx(self) -> None:
+            sxt_qt = mod_sxt.get_qt_Exports()
+            self.sxt_panel = sxt_qt["StarXConfigPanel"]()
+            self.sxt_chips = PresetChipBar(
+                [
+                    ("线性无损剥星", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
+                    ("OIII 大光晕剥离", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
+                    ("非线性反滤色", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
+                ],
+                cols=3,
+            )
+            self.sxt_chips.chip_clicked.connect(self.sxt_panel.preset_combo.setCurrentText)
+            self.sxt_panel.preset_combo.currentTextChanged.connect(self.sxt_chips.sync_active_key)
+            self.sxt_panel.auto_preset_btn.clicked.connect(lambda: self._auto_match_single(self.sxt_panel))
+            self.sxt_panel.params_changed.connect(self._update_pipeline_cards)
+            self.sxt_chips.sync_active_key(self.sxt_panel.preset_combo.currentText())
+
+            page = self._wrap_glass_page(
+                "★ StarXTerminator v4 — 欧空局 Gaia 监督无损去星与星芒剥离",
+                "多尺度空洞卷积大感受野剥离亮星晕与十字星芒，94.7% 完整保留紧凑星系核与 HII 电离亮结。",
+                self.sxt_chips,
+                self.sxt_panel,
+            )
+            self.stack.addWidget(page)
+
+        def _build_page_noisex(self) -> None:
+            nxt_qt = mod_nxt.get_qt_Exports()
+            self.nxt_panel = nxt_qt["NoiseXConfigPanel"]()
+            self.nxt_chips = PresetChipBar(
+                [
+                    ("Ha 标准净底", "ASI294MM Gain120 Ha 标准降噪"),
+                    ("OIII/SII 护弱壳", "ASI294MM OIII/SII 极弱暗部保护 (Faint Shell Preserve)"),
+                    ("SHO 合成精修", "SHO/HOO 合成图降噪"),
+                    ("轻柔细节优先", "轻柔细节优先 (Gentle Detail First)"),
+                ],
+                cols=2,
+            )
+            self.nxt_chips.chip_clicked.connect(self.nxt_panel.preset_combo.setCurrentText)
+            self.nxt_panel.preset_combo.currentTextChanged.connect(self.nxt_chips.sync_active_key)
+            self.nxt_panel.auto_preset_btn.clicked.connect(lambda: self._auto_match_single(self.nxt_panel))
+            self.nxt_panel.params_changed.connect(self._update_pipeline_cards)
+            self.nxt_chips.sync_active_key(self.nxt_panel.preset_combo.currentText())
+
+            page = self._wrap_glass_page(
+                "◆ NoiseXTerminator v4 — IMX492 物理建模与 Drizzle 相关噪点净除",
+                "专攻 2× Drizzle 配准橘皮相关噪声与 ASI294MM Pro RTS 随机电报热噪点，保留天鹅绒级背景与锐利暗丝。",
+                self.nxt_chips,
+                self.nxt_panel,
+            )
+            self.stack.addWidget(page)
+
+        def _build_page_pipeline(self) -> None:
+            page = QWidget()
+            page.setMaximumWidth(526)
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(2, 2, 4, 2)
+            lay.setSpacing(10)
+
+            # Top Workflow Template Card
+            wf_card = QFrame()
+            wf_card.setObjectName("GlassCard")
+            wf_lay = QVBoxLayout(wf_card)
+            wf_lay.setContentsMargins(12, 10, 12, 10)
+            wf_lay.setSpacing(7)
+
+            wt = QLabel("▶ 一键窄带黄金流水线 (1-Click Narrowband Studio Pipeline)")
+            wt.setObjectName("SectionTitle")
+            wd = QLabel("按最佳天体物理顺序自动串联：先反卷积修圆星点 → 无损剥离并导出独立星点层 → 纯星云深度净底降噪。")
+            wd.setObjectName("StudioSub")
+            wd.setWordWrap(True)
+            wf_lay.addWidget(wt)
+            wf_lay.addWidget(wd)
+
+            self.pipe_chips = PresetChipBar(
+                [
+                    ("Ha 黄金全流程", "ASI294MM 线性单通道黄金全流程 (Ha/SII: BXT → SXT → NXT)"),
+                    ("OIII 消晕全流程", "ASI294MM OIII 强光晕消光晕+去星+弱壳保护全流程 (OIII Full)"),
+                    ("SII 弱光全流程", "ASI294MM SII 极弱信噪比保护全流程 (SII Low-SNR Full)"),
+                    ("SHO 合成全流程", "SHO / HOO 线性合成图一键精修流水线 (Composite Full)"),
+                    ("保星锐化+降噪", "保留星点仅锐化+降噪 (Keep Stars: BXT → NXT)"),
+                ],
+                cols=3,
+            )
+            wf_lay.addWidget(self.pipe_chips)
+
+            combo_row = QHBoxLayout()
+            self.wf_combo = QComboBox()
+            for title in mod_suite.SUITE_WORKFLOW_PRESETS:
+                self.wf_combo.addItem(title)
+            self.wf_auto_btn = QPushButton("★ 智能匹配滤镜")
+            combo_row.addWidget(self.wf_combo, 1)
+            combo_row.addWidget(self.wf_auto_btn)
+            wf_lay.addLayout(combo_row)
+            lay.addWidget(wf_card)
+
+            self.pipe_chips.chip_clicked.connect(self.wf_combo.setCurrentText)
+
+            # Visual 3-Stage Node Cards
+            self.chk_pipe_bxt = QCheckBox("① BlurXTerminator — 全视场椭圆 PSF 反卷积与星点修圆")
+            self.chk_pipe_bxt.setChecked(True)
+            self.lbl_pipe_bxt = QLabel("")
+            self.lbl_pipe_bxt.setObjectName("MetricVal")
+
+            self.chk_pipe_sxt = QCheckBox("② StarXTerminator — 无损剥离针尖星点并保存 stars_<文件名>.fit")
+            self.chk_pipe_sxt.setChecked(True)
+            self.lbl_pipe_sxt = QLabel("")
+            self.lbl_pipe_sxt.setObjectName("MetricVal")
+
+            self.chk_pipe_nxt = QCheckBox("③ NoiseXTerminator — 对纯净无星窄带星云执行深度物理降噪")
+            self.chk_pipe_nxt.setChecked(True)
+            self.lbl_pipe_nxt = QLabel("")
+            self.lbl_pipe_nxt.setObjectName("MetricVal")
+
+            for idx_node, (chk, sum_lbl, jump_idx) in enumerate(
+                [
+                    (self.chk_pipe_bxt, self.lbl_pipe_bxt, 0),
+                    (self.chk_pipe_sxt, self.lbl_pipe_sxt, 1),
+                    (self.chk_pipe_nxt, self.lbl_pipe_nxt, 2),
+                ]
+            ):
+                nc = QFrame()
+                nc.setObjectName("GlassCard")
+                nl = QVBoxLayout(nc)
+                nl.setContentsMargins(12, 9, 12, 9)
+                nl.setSpacing(4)
+                top_r = QHBoxLayout()
+                chk.setStyleSheet("font-weight: 700; font-size: 12px;")
+                edit_btn = QPushButton("精调参数 ▸")
+                edit_btn.setFixedWidth(86)
+                edit_btn.clicked.connect(lambda _c=False, j=jump_idx: self._switch_tab(j))
+                top_r.addWidget(chk, 1)
+                top_r.addWidget(edit_btn)
+                sum_lbl.setWordWrap(True)
+                nl.addLayout(top_r)
+                nl.addWidget(sum_lbl)
+                lay.addWidget(nc)
+
+            self.wf_combo.currentTextChanged.connect(self._on_workflow_preset_changed)
+            self.wf_auto_btn.clicked.connect(self._apply_recommended_workflow)
+            self.pipe_chips.sync_active_key(self.wf_combo.currentText())
+            self._update_pipeline_cards()
+
+            lay.addStretch(1)
+            self.stack.addWidget(page)
+
+        # -----------------------------------------------------------------
+        # Theme, Navigation & HUD Telemetry
+        # -----------------------------------------------------------------
+        @property
+        def current_theme(self) -> str:
+            return self._theme_cycle[self._theme_idx]
+
+        def _apply_current_theme(self) -> None:
+            th = self.current_theme
+            self.setStyleSheet(build_nebula_glass_stylesheet(th))
+            self.viewport.set_theme(th)
+            labels = {
+                "obsidian": "✦ 主题: 深空黑曜石",
+                "night_red": "● 主题: 暗夜红光护眼",
+                "daylight": "☀ 主题: 极简星光白",
+            }
+            self.btn_theme.setText(labels.get(th, "✦ 主题"))
+            self._refresh_hud_labels()
+
+        def _cycle_theme(self) -> None:
+            self._theme_idx = (self._theme_idx + 1) % len(self._theme_cycle)
+            self._apply_current_theme()
+
+        def _switch_tab(self, idx: int) -> None:
+            idx = max(0, min(3, int(idx)))
+            self.stack.setCurrentIndex(idx)
+            for i, b in enumerate(self.nav_btns):
+                b.setChecked(i == idx)
+            if idx == 0:
+                self.btn_preview.setText("✦ 预览 BlurX 拉帘对比")
+                self.btn_apply.setText("▶ 应用 BlurX 到全图")
+            elif idx == 1:
+                self.btn_preview.setText("★ 预览 StarX 去星对比")
+                self.btn_apply.setText("▶ 应用 StarX 到全图")
+            elif idx == 2:
+                self.btn_preview.setText("◆ 预览 NoiseX 降噪对比")
+                self.btn_apply.setText("▶ 应用 NoiseX 到全图")
+            else:
+                self.btn_preview.setText("✦ 预览全流程拉帘对比")
+                self.btn_apply.setText("▶ 一键执行全流程")
+
+        def _refresh_hud_labels(self) -> None:
+            use_gpu = self.bxt_panel.chk_use_gpu.isChecked()
+            dinfo = get_device_info(use_gpu=use_gpu)
+            dev_tag = str(dinfo.get("device", "cpu")).upper()
+            dev_name = str(dinfo.get("name", "CPU")).replace("NVIDIA GeForce ", "").strip()
+            fp_tag = " FP16" if dinfo.get("fp16") else ""
+            if dev_tag in ("MPS", "COREML"):
+                self.lbl_device_pill.setText(f"★ {dev_name}{fp_tag}")
+            elif dev_tag == "CUDA":
+                self.lbl_device_pill.setText(f"✦ {dev_name}{fp_tag}")
+            else:
+                self.lbl_device_pill.setText(f"• {dev_name}")
+
+            ctx = self.fits_ctx
+            if ctx is None:
+                self.lbl_filter_pill.setText("未加载 FITS")
+                self.lbl_filter_pill.setStyleSheet(
+                    "background:#1e293b; color:#94a3b8; border-radius:6px; padding:3px 9px; font-weight:700;"
+                )
+                self.val_cam.setText("等待图像...")
+                self.val_dim.setText("--")
+                self.val_gain.setText("--")
+                self.val_noise.setText("--")
+                self.hist_spark.set_histograms(None, None, theme=self.current_theme)
+                return
+
+            fg, bg = filter_accent_colors(ctx.filter_name, theme=self.current_theme)
+            self.lbl_filter_pill.setText(f"● {ctx.filter_name} ({ctx.wavelength_nm:.1f}nm)")
+            self.lbl_filter_pill.setStyleSheet(
+                f"background:{bg}; color:{fg}; border:1px solid {fg}; border-radius:6px; padding:3px 9px; font-weight:800;"
+            )
+            self.val_cam.setText(f"{ctx.camera[:15]} (QE {ctx.qe*100:.0f}%)")
+            lin_str = "Linear" if ctx.is_linear else "Stretched"
+            self.val_dim.setText(f"{ctx.width}×{ctx.height}×{ctx.channels} ({lin_str})")
+            hcg_str = "HCG" if ctx.hcg_active else "LCG"
+            self.val_gain.setText(f"Gain {ctx.gain} {hcg_str} • Bin{ctx.binning}")
+            self.val_noise.setText(f"σ = {ctx.bg_sigma:.5f}")
+
+            h_bef = compute_log_histogram(self.orig_pixels)
+            h_aft = compute_log_histogram(self.viewport_pixels) if self.preview_active else None
+            self.hist_spark.set_histograms(h_bef, h_aft, theme=self.current_theme)
+
+        def _update_pipeline_cards(self) -> None:
+            self.lbl_pipe_bxt.setText(f"  ▸ {self.bxt_panel.summary_text()}")
+            self.lbl_pipe_sxt.setText(f"  ▸ {self.sxt_panel.summary_text()}")
+            self.lbl_pipe_nxt.setText(f"  ▸ {self.nxt_panel.summary_text()}")
+
+        def _auto_match_single(self, panel: Any) -> None:
+            if self.fits_ctx is not None:
+                chosen = panel.apply_recommended_for_context(self.fits_ctx)
+                self._update_pipeline_cards()
+                self.progress_bar.setFormat(f"✨ 已智能匹配滤镜预设: {chosen}")
+
+        def _on_workflow_preset_changed(self, title: str) -> None:
+            wf = mod_suite.SUITE_WORKFLOW_PRESETS.get(title)
+            if not wf:
+                return
+            self.pipe_chips.sync_active_key(title)
+            self.chk_pipe_bxt.setChecked(bool(wf["run_bxt"]))
+            self.chk_pipe_sxt.setChecked(bool(wf["run_sxt"]))
+            self.chk_pipe_nxt.setChecked(bool(wf["run_nxt"]))
+            self.bxt_panel.preset_combo.setCurrentText(wf["bxt_preset"])
+            self.sxt_panel.preset_combo.setCurrentText(wf["sxt_preset"])
+            self.nxt_panel.preset_combo.setCurrentText(wf["nxt_preset"])
+            self._update_pipeline_cards()
+
+        def _apply_recommended_workflow(self) -> None:
+            if self.fits_ctx is not None:
+                rec = mod_suite.recommend_suite_workflow_for_context(self.fits_ctx)
+                self.wf_combo.setCurrentText(rec)
+                self._on_workflow_preset_changed(rec)
+                self.progress_bar.setFormat(f"✨ 已匹配窄带流水线: {rec}")
+
+        # -----------------------------------------------------------------
+        # FITS Loading (Siril Live Shared Memory + Standalone Desktop FITS)
+        # -----------------------------------------------------------------
+        def _reload_from_siril(self, initial: bool = False) -> None:
+            if self._worker is not None and self._worker.isRunning():
+                return
+            if self.siril is None:
+                if not initial:
+                    self._open_local_fits_dialog()
+                return
+            if not initial and self.preview_active:
+                self._restore_original_preview(silent=True)
+
+            try:
+                loaded = bool(self.siril.is_image_loaded())
+            except Exception:
+                loaded = False
+            if not loaded:
+                self.orig_pixels = None
+                self.fits_ctx = None
+                self.viewport.set_images(None, None)
+                self._refresh_hud_labels()
+                return
+
+            self.keywords = self.siril.get_image_keywords()
+            try:
+                self.header_str = self.siril.get_image_fits_header(return_as="str")
+            except Exception:
+                self.header_str = None
+            try:
+                self.filename = self.siril.get_image_filename()
+            except Exception:
+                self.filename = None
+
+            pixels = self.siril.get_image_pixeldata()
+            self.orig_pixels = pixels.copy()
+            self.viewport_pixels = pixels.copy()
+            self.preview_active = False
+            self.btn_reset.setEnabled(False)
+            self.cached_siril_stars = None
+
+            self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
+            default_stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename)
+            self.sxt_panel.set_default_stars_path_hint(default_stars_fp)
+
+            if initial:
+                self._apply_recommended_workflow()
+            self.viewport.set_images(self.orig_pixels, None)
+            self._refresh_hud_labels()
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat("Siril FITS 图像已同步 • 可点击「极速预览对比」拖动拉帘检视细节")
+
+        def _open_local_fits_dialog(self) -> None:
+            fp, _ = QFileDialog.getOpenFileName(
+                self,
+                "打开深空 FITS 图像 (.fit / .fits)",
+                str(Path.home()),
+                "FITS Astronomical Images (*.fit *.fits *.fts);;All Files (*)",
+            )
+            if fp:
+                self._load_standalone_fits(fp)
+
+        def _load_standalone_fits(self, fp: str) -> None:
+            pixels, header, meta = mod_bxt.load_fits_file(fp)
+            self.filename = fp
+            self.header_obj = header
+            self._standalone_meta = meta
+            self.orig_pixels = pixels.copy()
+            self.viewport_pixels = pixels.copy()
+            self.preview_active = False
+            self.btn_reset.setEnabled(False)
+            self.cached_siril_stars = None
+            self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(header))
+            out_stars = str(Path(fp).parent / f"stars_{Path(fp).stem}.fit")
+            self.sxt_panel.set_default_stars_path_hint(out_stars)
+            self._apply_recommended_workflow()
+            self.viewport.set_images(self.orig_pixels, None)
+            self._refresh_hud_labels()
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat(f"已加载本地 FITS: {Path(fp).name}")
+
+        # -----------------------------------------------------------------
+        # ROI Split-Screen Preview & Full-Frame Siril Execution
+        # -----------------------------------------------------------------
+        def _active_stages(self) -> List[str]:
+            idx = self.stack.currentIndex()
+            if idx == 0:
+                return ["bxt"]
+            if idx == 1:
+                return ["sxt"]
+            if idx == 2:
+                return ["nxt"]
+            out = []
+            if self.chk_pipe_bxt.isChecked():
+                out.append("bxt")
+            if self.chk_pipe_sxt.isChecked():
+                out.append("sxt")
+            if self.chk_pipe_nxt.isChecked():
+                out.append("nxt")
+            return out
+
+        def _set_busy(self, busy: bool) -> None:
+            self.btn_preview.setEnabled(not busy)
+            self.btn_apply.setEnabled(not busy)
+            self.btn_reset.setEnabled((not busy) and self.preview_active)
+            self.btn_cancel.setEnabled(busy)
+            self.btn_reload.setEnabled(not busy)
+            self.btn_open_fits.setEnabled(not busy)
+            self.stack.setEnabled(not busy)
+
+        def _on_preview_clicked(self) -> None:
+            if self.orig_pixels is None:
+                QMessageBox.warning(self, "尚未加载图像", "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。")
+                return
+            stages = self._active_stages()
+            if not stages:
+                QMessageBox.warning(self, "未选择模块", "请至少勾选一个处理阶段 (BlurX / StarX / NoiseX)。")
+                return
+
+            ref_view = self.viewport_pixels if self.viewport_pixels is not None else self.orig_pixels
+            if self.siril is not None:
+                x0, y0, w, h, _ = mod_bxt.resolve_siril_roi_coords(self.siril, ref_view)
+            else:
+                # Center 512x512 ROI for fast standalone preview
+                ih = ref_view.shape[-2]
+                iw = ref_view.shape[-1]
+                w, h = min(512, iw), min(512, ih)
+                x0, y0 = (iw - w) // 2, (ih - h) // 2
+
+            pad = 80 if "sxt" in stages else 64
+            padded_crop, trim_box = mod_bxt.extract_padded_roi(self.orig_pixels, x0, y0, w, h, pad=pad)
+
+            self._exec_kind = "roi"
+            self._roi_paste_box = (x0, y0, w, h)
+            self._roi_trim_box = trim_box
+            self._set_busy(True)
+            tag = " → ".join(s_name.upper() for s_name in stages)
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat(f"正在计算选区拉帘预览 [{tag}] ({w}×{h})...")
+
+            self._worker = StudioPipelineWorker(
+                stages=stages,
+                image=padded_crop,
+                fits_ctx=self.fits_ctx,
+                bxt_params=self.bxt_panel.get_params(),
+                sxt_params=self.sxt_panel.get_params(),
+                nxt_params=self.nxt_panel.get_params(),
+                is_roi=True,
+                parent=self,
+            )
+            self._worker.progress.connect(self._on_worker_progress)
+            self._worker.finished_ok.connect(self._on_worker_finished)
+            self._worker.cancelled.connect(self._on_worker_cancelled)
+            self._worker.failed.connect(self._on_worker_failed)
+            self._worker.start()
+
+        def _restore_original_preview(self, silent: bool = False) -> None:
+            if self.orig_pixels is None:
+                return
+            if self.siril is not None and self.preview_active:
+                try:
+                    with self.siril.image_lock():
+                        self.siril.set_image_pixeldata(self.orig_pixels)
+                except Exception:
+                    pass
+            self.viewport_pixels = self.orig_pixels.copy()
+            self.preview_active = False
+            self.btn_reset.setEnabled(False)
+            self.viewport.set_images(self.orig_pixels, None)
+            self._refresh_hud_labels()
+            if not silent:
+                self.progress_bar.setValue(0)
+                self.progress_bar.setFormat("已恢复预览前原始图像")
+
+        def _on_apply_clicked(self) -> None:
+            if self.orig_pixels is None:
+                QMessageBox.warning(self, "尚未加载图像", "请先在 Siril 中打开一幅 .fit 图像或点击「打开 .FIT」。")
+                return
+            stages = self._active_stages()
+            if not stages:
+                QMessageBox.warning(self, "未选择模块", "请至少勾选一个处理阶段。")
+                return
+
+            if self.preview_active and self.siril is not None:
+                self._restore_original_preview(silent=True)
+
+            self._exec_kind = "pipeline_step"
+            self._pipeline_queue = list(stages)
+            self._pipeline_total = len(stages)
+            self._pipeline_step_idx = 0
+            self._pipeline_t0 = time.perf_counter()
+            self._before_pipeline_snapshot = self.orig_pixels.copy()
+            self._set_busy(True)
+            self._launch_next_stage()
+
+        def _launch_next_stage(self) -> None:
+            if not self._pipeline_queue or self.orig_pixels is None:
+                dt = time.perf_counter() - self._pipeline_t0
+                self._set_busy(False)
+                self.preview_active = True
+                self.btn_reset.setEnabled(False)
+                self.viewport.set_images(self._before_pipeline_snapshot, self.orig_pixels, stage_caption="全图已完成")
+                self._refresh_hud_labels()
+                self.progress_bar.setValue(100)
+                if self.siril is None and self.filename:
+                    # Offer optional save in standalone mode
+                    self.progress_bar.setFormat(f"✅ 全图处理完成 ({dt:.2f}s) • 左右拖动右侧拉帘对比前后效果")
+                else:
+                    self.progress_bar.setFormat(f"✅ 全图处理完成 ({dt:.2f}s) • 已写入 Siril 并建立 Ctrl+Z 撤销点")
+                    try:
+                        self.siril.reset_progress()
+                    except Exception:
+                        pass
+                return
+
+            st = self._pipeline_queue.pop(0)
+            self._current_stage = st
+            bxt_p = self.bxt_panel.get_params()
+            stars = None
+            if st == "bxt" and bxt_p.auto_psf and self.siril is not None:
+                try:
+                    if self.cached_siril_stars is None:
+                        self.cached_siril_stars = self.siril.get_image_stars()
+                    stars = self.cached_siril_stars
+                except Exception:
+                    stars = None
+
+            self._worker = StudioPipelineWorker(
+                stages=[st],
+                image=self.orig_pixels.copy(),
+                fits_ctx=self.fits_ctx,
+                bxt_params=bxt_p,
+                sxt_params=self.sxt_panel.get_params(),
+                nxt_params=self.nxt_panel.get_params(),
+                siril_stars=stars,
+                is_roi=False,
+                stage_offset=self._pipeline_step_idx,
+                total_stages=self._pipeline_total,
+                parent=self,
+            )
+            self._worker.progress.connect(self._on_worker_progress)
+            self._worker.finished_ok.connect(self._on_worker_finished)
+            self._worker.cancelled.connect(self._on_worker_cancelled)
+            self._worker.failed.connect(self._on_worker_failed)
+            self._worker.start()
+
+        def _cancel_worker(self) -> None:
+            self._pipeline_queue.clear()
+            if self._worker is not None and self._worker.isRunning():
+                self._worker.request_cancel()
+                self.btn_cancel.setEnabled(False)
+                self.progress_bar.setFormat("正在安全中止任务...")
+
+        def _on_worker_progress(self, msg: str, frac: float) -> None:
+            pct = int(round(np.clip(frac, 0.0, 1.0) * 100))
+            self.progress_bar.setValue(pct)
+            self.progress_bar.setFormat(f"{pct}% — {msg}")
+            if self.siril is not None:
+                now = time.perf_counter()
+                if now - self._last_siril_prog_t >= 0.05 or pct in (0, 100):
+                    self._last_siril_prog_t = now
+                    try:
+                        self.siril.update_progress(msg, float(np.clip(frac, 0.0, 1.0)))
+                    except Exception:
+                        pass
+
+        def _on_worker_cancelled(self) -> None:
+            self._pipeline_queue.clear()
+            self._set_busy(False)
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat("⏹ 已取消处理")
+            if self.siril is not None:
+                try:
+                    self.siril.reset_progress()
+                except Exception:
+                    pass
+
+        def _on_worker_failed(self, err_msg: str, tb_str: str) -> None:
+            self._pipeline_queue.clear()
+            self._set_busy(False)
+            self.progress_bar.setValue(0)
+            self.progress_bar.setFormat(f"❌ 运行出错: {err_msg}")
+            if self.siril is not None:
+                try:
+                    self.siril.reset_progress()
+                except Exception:
+                    pass
+            QMessageBox.critical(self, "NebulaGlass AI 运行错误", f"{err_msg}\n\n{tb_str[:900]}")
+
+        def _on_worker_finished(self, result_arr: object, stars_arr: object, _info: dict, dt: float) -> None:
+            res_np = np.asarray(result_arr)
+
+            if self._exec_kind == "roi":
+                self._set_busy(False)
+                if self.orig_pixels is None or self._roi_paste_box is None or self._roi_trim_box is None:
+                    return
+                x0, y0, w, h = self._roi_paste_box
+                tx0, ty0, tw, th = self._roi_trim_box
+                trimmed = res_np[ty0 : ty0 + th, tx0 : tx0 + tw] if res_np.ndim == 2 else res_np[:, ty0 : ty0 + th, tx0 : tx0 + tw]
+                preview_buf = mod_bxt.paste_roi_into_image(self.orig_pixels, trimmed, x0, y0, w, h)
+
+                if self.siril is not None:
+                    try:
+                        with self.siril.image_lock():
+                            self.siril.set_image_pixeldata(preview_buf)
+                        self.siril.reset_progress()
+                    except Exception:
+                        pass
+
+                self.viewport_pixels = preview_buf
+                self.preview_active = True
+                self.btn_reset.setEnabled(True)
+
+                # Show zoomed ROI directly in the interactive Before/After split-screen canvas!
+                orig_roi = self.orig_pixels[y0 : y0 + h, x0 : x0 + w] if self.orig_pixels.ndim == 2 else self.orig_pixels[:, y0 : y0 + h, x0 : x0 + w]
+                stages_tag = "+".join(st.upper() for st in self._active_stages())
+                self.viewport.set_images(orig_roi, trimmed, stage_caption=f"{stages_tag} {w}×{h}")
+                self._refresh_hud_labels()
+                self.progress_bar.setValue(100)
+                self.progress_bar.setFormat(
+                    f"✨ 选区预览完成 ({dt:.2f}s) • 请在右侧视口左右拖动青色分隔线对比前后细节！"
+                )
+                return
+
+            # Full-frame pipeline step commit
+            st = self._current_stage
+            undo_map = {
+                "bxt": mod_suite.UNDO_BXT_SUITE,
+                "sxt": mod_suite.UNDO_SXT_SUITE,
+                "nxt": mod_suite.UNDO_NXT_SUITE,
+            }
+            if self.siril is not None:
+                try:
+                    self.siril.undo_save_state(undo_map.get(st, "RC Astro Studio"))
+                    with self.siril.image_lock():
+                        self.siril.set_image_pixeldata(res_np)
+                except Exception as exc:
+                    self._on_worker_failed(f"写回 Siril 图像失败: {exc}", traceback.format_exc())
+                    return
+
+                if st == "sxt" and self.sxt_panel.get_params().generate_stars and stars_arr is not None:
+                    try:
+                        custom_fp = self.sxt_panel.custom_stars_path()
+                        stars_fp, _ = mod_sxt.compute_siril_stars_filepath(self.siril, self.filename, custom_fp)
+                        mod_sxt.save_siril_star_layer(
+                            self.siril,
+                            np.asarray(stars_arr),
+                            header_str=self.header_str,
+                            stars_filepath=stars_fp,
+                            unscreen_stars=self.sxt_panel.get_params().unscreen_stars,
+                        )
+                    except Exception:
+                        pass
+
+            self.orig_pixels = res_np.copy()
+            self.viewport_pixels = res_np.copy()
+            self.cached_siril_stars = None
+            if self.siril is not None:
+                self.fits_ctx = analyze_fits_context(self.orig_pixels, keywords=self.keywords)
+            elif self.header_obj is not None:
+                self.fits_ctx = analyze_fits_context(self.orig_pixels, header_dict=dict(self.header_obj))
+
+            self._pipeline_step_idx += 1
+            self._launch_next_stage()
+
+        def closeEvent(self, event: Any) -> None:  # noqa: N802
+            self._pipeline_queue.clear()
+            if self._worker is not None and self._worker.isRunning():
+                self._worker.request_cancel()
+                self._worker.wait(3000)
+            if self.preview_active and self.siril is not None and self.orig_pixels is not None and self.btn_reset.isEnabled():
+                self._restore_original_preview(silent=True)
+            if self.siril is not None:
+                try:
+                    self.siril.reset_progress()
+                except Exception:
+                    pass
+            super().closeEvent(event)
+
+    app = QApplication.instance()
+    created_app = False
+    if app is None:
+        app = QApplication(sys.argv)
+        created_app = True
+    app.setStyle("Fusion")
+
+    # Guarantee crisp CJK, symbol & UI typography even when rendered under headless QT_QPA_PLATFORM=offscreen
+    if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+        from PyQt6.QtGui import QFontDatabase
+        for _fp in (
+            r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\msyhbd.ttc",
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\seguisym.ttf",
+            r"C:\Windows\Fonts\seguiemj.ttf",
+            r"C:\Windows\Fonts\consola.ttf",
+        ):
+            if os.path.isfile(_fp):
+                QFontDatabase.addApplicationFont(_fp)
+
+    win = NebulaGlassStudioWindow(siril=siril_iface, start_tab=initial_tab)
+    if initial_theme in ("obsidian", "night_red", "daylight"):
+        win._theme_idx = win._theme_cycle.index(initial_theme)
+        win._apply_current_theme()
+    win.show()
+
+    if screenshot_out_path:
+        def _capture_and_quit() -> None:
+            # Populate a live Before/After split preview using the active tab's real neural pipeline!
+            if win.orig_pixels is not None:
+                ih = win.orig_pixels.shape[-2]
+                iw = win.orig_pixels.shape[-1]
+                rw, rh = min(480, iw), min(480, ih)
+                rx0, ry0 = (iw - rw) // 2, (ih - rh) // 2
+                crop = (
+                    win.orig_pixels[ry0 : ry0 + rh, rx0 : rx0 + rw]
+                    if win.orig_pixels.ndim == 2
+                    else win.orig_pixels[:, ry0 : ry0 + rh, rx0 : rx0 + rw]
+                )
+                active = win._active_stages() or ["bxt"]
+                aft = crop.copy()
+                t_s = time.perf_counter()
+                for st_name in active:
+                    if st_name == "bxt":
+                        aft, _ = run_blurx(aft, win.bxt_panel.get_params(), fits_ctx=win.fits_ctx)
+                    elif st_name == "sxt":
+                        aft, _, _ = run_starx(
+                            aft,
+                            replace(win.sxt_panel.get_params(), generate_stars=False),
+                            fits_ctx=win.fits_ctx,
+                        )
+                    elif st_name == "nxt":
+                        aft, _ = run_noisex(aft, win.nxt_panel.get_params(), fits_ctx=win.fits_ctx)
+                dt_s = time.perf_counter() - t_s
+                cap_tag = "→".join(x.upper() for x in active)
+                win.preview_active = True
+                win.btn_reset.setEnabled(True)
+                win.viewport_pixels = aft
+                win.viewport.set_images(crop, aft, stage_caption=cap_tag)
+                win._refresh_hud_labels()
+                win.progress_bar.setValue(100)
+                win.progress_bar.setFormat(
+                    f"✦ 选区预览完成 ({dt_s:.2f}s • {cap_tag}) • 请在右侧视口左右拖动分隔线对比前后细节！"
+                )
+                app.processEvents()
+            pix = win.grab()
+            Path(screenshot_out_path).parent.mkdir(parents=True, exist_ok=True)
+            pix.save(str(screenshot_out_path))
+            win.close()
+            if created_app:
+                app.quit()
+
+        QTimer.singleShot(auto_close_ms or 350, _capture_and_quit)
+    elif auto_close_ms is not None:
+        QTimer.singleShot(int(auto_close_ms), win.close)
+
+    return int(app.exec()) if created_app else 0

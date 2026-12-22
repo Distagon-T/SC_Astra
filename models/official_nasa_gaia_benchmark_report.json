@@ -1,0 +1,223 @@
+{
+  "device": {
+    "device": "cuda",
+    "name": "NVIDIA GeForce RTX 2080 Ti",
+    "backend": "torch",
+    "fp16": true
+  },
+  "distinct_open_source_nebulae_total": 67,
+  "official_nasa_and_gaia_dataset_counts": {
+    "hst_fits": 43,
+    "jwst_fits": 29,
+    "nasa_official_releases": 20,
+    "gaia_dr3_official": 64
+  },
+  "official_nasa_hst_jwst_holdout_benchmark": {
+    "num_nasa_holdout_tested": 8,
+    "blurx_mean_psnr_before_db": 25.98,
+    "blurx_mean_psnr_after_db": 26.23,
+    "blurx_mean_gain_db": 0.25,
+    "noisex_mean_psnr_before_db": 27.35,
+    "noisex_mean_psnr_after_db": 30.85,
+    "noisex_mean_gain_db": 3.5,
+    "noisex_mean_noise_reduction_x": 5.18,
+    "per_target_blurx": [
+      {
+        "nasa_target": "HST_IC434_Horsehead_EPO",
+        "category": "hst_fits",
+        "degraded_psnr_db": 30.9,
+        "restored_psnr_db": 31.47,
+        "psnr_gain_db": 0.57,
+        "structural_corr_after": 0.9782
+      },
+      {
+        "nasa_target": "HST_IC434_Horsehead_Halpha",
+        "category": "hst_fits",
+        "degraded_psnr_db": 19.47,
+        "restored_psnr_db": 19.51,
+        "psnr_gain_db": 0.04,
+        "structural_corr_after": 0.8807
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f045_EPO",
+        "category": "hst_fits",
+        "degraded_psnr_db": 27.25,
+        "restored_psnr_db": 27.93,
+        "psnr_gain_db": 0.68,
+        "structural_corr_after": 0.9454
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f045_Halpha",
+        "category": "hst_fits",
+        "degraded_psnr_db": 28.27,
+        "restored_psnr_db": 28.34,
+        "psnr_gain_db": 0.07,
+        "structural_corr_after": 0.9732
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f045_OIII",
+        "category": "hst_fits",
+        "degraded_psnr_db": 23.6,
+        "restored_psnr_db": 23.64,
+        "psnr_gain_db": 0.03,
+        "structural_corr_after": 0.8991
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f080_EPO",
+        "category": "hst_fits",
+        "degraded_psnr_db": 26.89,
+        "restored_psnr_db": 27.62,
+        "psnr_gain_db": 0.73,
+        "structural_corr_after": 0.9572
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f080_Halpha",
+        "category": "hst_fits",
+        "degraded_psnr_db": 26.18,
+        "restored_psnr_db": 25.97,
+        "psnr_gain_db": -0.21,
+        "structural_corr_after": 0.9638
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f080_OIII",
+        "category": "hst_fits",
+        "degraded_psnr_db": 25.26,
+        "restored_psnr_db": 25.33,
+        "psnr_gain_db": 0.07,
+        "structural_corr_after": 0.926
+      }
+    ],
+    "per_target_noisex": [
+      {
+        "nasa_target": "HST_IC434_Horsehead_EPO",
+        "category": "hst_fits",
+        "filter_simulated": "Ha",
+        "noisy_psnr_db": 27.63,
+        "denoised_psnr_db": 36.47,
+        "psnr_gain_db": 8.83,
+        "noise_reduction_factor": 7.07,
+        "structural_corr_after": 0.9926
+      },
+      {
+        "nasa_target": "HST_IC434_Horsehead_Halpha",
+        "category": "hst_fits",
+        "filter_simulated": "Ha",
+        "noisy_psnr_db": 27.91,
+        "denoised_psnr_db": 23.53,
+        "psnr_gain_db": -4.38,
+        "noise_reduction_factor": 2.4,
+        "structural_corr_after": 0.9533
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f045_EPO",
+        "category": "hst_fits",
+        "filter_simulated": "Ha",
+        "noisy_psnr_db": 27.02,
+        "denoised_psnr_db": 32.38,
+        "psnr_gain_db": 5.37,
+        "noise_reduction_factor": 4.48,
+        "structural_corr_after": 0.9777
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f045_Halpha",
+        "category": "hst_fits",
+        "filter_simulated": "Ha",
+        "noisy_psnr_db": 27.01,
+        "denoised_psnr_db": 34.5,
+        "psnr_gain_db": 7.49,
+        "noise_reduction_factor": 6.4,
+        "structural_corr_after": 0.9921
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f045_OIII",
+        "category": "hst_fits",
+        "filter_simulated": "OIII",
+        "noisy_psnr_db": 27.81,
+        "denoised_psnr_db": 27.22,
+        "psnr_gain_db": -0.59,
+        "noise_reduction_factor": 5.69,
+        "structural_corr_after": 0.9519
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f080_EPO",
+        "category": "hst_fits",
+        "filter_simulated": "Ha",
+        "noisy_psnr_db": 27.32,
+        "denoised_psnr_db": 31.51,
+        "psnr_gain_db": 4.19,
+        "noise_reduction_factor": 3.3,
+        "structural_corr_after": 0.9803
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f080_Halpha",
+        "category": "hst_fits",
+        "filter_simulated": "Ha",
+        "noisy_psnr_db": 27.64,
+        "denoised_psnr_db": 31.54,
+        "psnr_gain_db": 3.9,
+        "noise_reduction_factor": 6.62,
+        "structural_corr_after": 0.9894
+      },
+      {
+        "nasa_target": "HST_M16_Pillars_f080_OIII",
+        "category": "hst_fits",
+        "filter_simulated": "OIII",
+        "noisy_psnr_db": 26.5,
+        "denoised_psnr_db": 29.68,
+        "psnr_gain_db": 3.18,
+        "noise_reduction_factor": 5.46,
+        "structural_corr_after": 0.9701
+      }
+    ]
+  },
+  "official_esa_gaia_dr3_crossmatch_benchmark": {
+    "num_gaia_fields_tested": 6,
+    "mean_gaia_dr3_star_recall_pct": 89.03,
+    "mean_non_gaia_nebula_retention_pct": 101.87,
+    "per_field_results": [
+      {
+        "target_id": "N03_IC434_Horsehead_Nebula",
+        "verified_gaia_dr3_stars_in_fov": 1136,
+        "starx_matched_gaia_stars": 880,
+        "gaia_dr3_star_recall_pct": 77.46,
+        "non_gaia_nebula_flux_retention_pct": 101.81
+      },
+      {
+        "target_id": "N31_NGC6888_Crescent_Nebula",
+        "verified_gaia_dr3_stars_in_fov": 5451,
+        "starx_matched_gaia_stars": 4987,
+        "gaia_dr3_star_recall_pct": 91.49,
+        "non_gaia_nebula_flux_retention_pct": 98.5
+      },
+      {
+        "target_id": "S33_M16_Eagle_Nebula",
+        "verified_gaia_dr3_stars_in_fov": 2138,
+        "starx_matched_gaia_stars": 1715,
+        "gaia_dr3_star_recall_pct": 80.22,
+        "non_gaia_nebula_flux_retention_pct": 102.38
+      },
+      {
+        "target_id": "S38_NGC6992_Eastern_Veil",
+        "verified_gaia_dr3_stars_in_fov": 5086,
+        "starx_matched_gaia_stars": 4365,
+        "gaia_dr3_star_recall_pct": 85.82,
+        "non_gaia_nebula_flux_retention_pct": 98.5
+      },
+      {
+        "target_id": "S41_M57_Ring_Nebula",
+        "verified_gaia_dr3_stars_in_fov": 259,
+        "starx_matched_gaia_stars": 258,
+        "gaia_dr3_star_recall_pct": 99.61,
+        "non_gaia_nebula_flux_retention_pct": 105.0
+      },
+      {
+        "target_id": "S64_NGC3132_SouthernRing_EightBurst",
+        "verified_gaia_dr3_stars_in_fov": 242,
+        "starx_matched_gaia_stars": 241,
+        "gaia_dr3_star_recall_pct": 99.59,
+        "non_gaia_nebula_flux_retention_pct": 105.0
+      }
+    ]
+  },
+  "elapsed_sec": 30.0
+}

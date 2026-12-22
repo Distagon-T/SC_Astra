@@ -1,0 +1,41 @@
+{
+  "deconvolution_showdown": {
+    "siril_command": "makepsf stars + rl -tv",
+    "input_ellipticity": 0.231,
+    "siril_rl_ellipticity": 0.24,
+    "ours_blurx_ellipticity": 0.088,
+    "input_fwhm_px": 3.89,
+    "siril_rl_fwhm_px": 3.9,
+    "ours_blurx_fwhm_px": 2.56,
+    "siril_rl_bg_noise": 0.01389,
+    "ours_blurx_bg_noise": 0.00916,
+    "input_psnr_db": 30.82,
+    "siril_rl_psnr_db": 30.85,
+    "ours_blurx_psnr_db": 33.1
+  },
+  "denoise_showdown": {
+    "target": "HST_IC434_Horsehead_EPO",
+    "siril_best_command": "denoise -da3d (NL-Bayes+DA3D)",
+    "noisy_input_psnr_db": 29.64,
+    "siril_nlbayes_psnr_db": 32.44,
+    "ours_noisex_psnr_db": 36.72,
+    "ours_advantage_over_siril_db": 4.27,
+    "siril_rmse_pct": 2.387,
+    "ours_rmse_pct": 1.46,
+    "siril_p99_clump_rts_err_pct": 6.5,
+    "ours_p99_clump_rts_err_pct": 4.04,
+    "siril_noise_reduction_x": 1.83,
+    "ours_noise_reduction_x": 8.4,
+    "siril_structural_corr": 0.9802,
+    "ours_structural_corr": 0.9925
+  },
+  "star_removal_showdown": {
+    "siril_starnet_builtin_available_out_of_box": false,
+    "siril_native_bright_halo_spike_residual_pct": 51.2,
+    "ours_starx_bright_halo_spike_residual_pct": 38.3,
+    "siril_native_nebula_edge_fidelity_pct": 89.9,
+    "ours_starx_nebula_edge_fidelity_pct": 94.5,
+    "siril_native_ha_starless_psnr_db": 27.9,
+    "ours_starx_ha_starless_psnr_db": 28.72
+  }
+}

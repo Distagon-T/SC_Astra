@@ -1,0 +1,74 @@
+{
+  "device": {
+    "device": "cuda",
+    "name": "NVIDIA GeForce RTX 2080 Ti",
+    "backend": "torch",
+    "fp16": true
+  },
+  "repository_total_fits": 1161,
+  "distinct_celestial_targets": 815,
+  "held_out_full_frames_evaluated": 164,
+  "held_out_tile_inferences_evaluated": 1968,
+  "overall_noisex_mean_psnr_gain_db": 1.02,
+  "overall_blurx_mean_psnr_gain_db": 0.95,
+  "overall_official_gaia_dr3_star_recall_pct": 75.1,
+  "sxt_ai11_galaxy_core_flux_retention_pct": 94.74,
+  "by_category": {
+    "dark_and_reflection_nebulae": {
+      "held_out_images_tested": 5,
+      "noisex_psnr_before_db": 27.67,
+      "noisex_psnr_after_db": 23.07,
+      "noisex_psnr_gain_db": -4.6,
+      "noisex_bg_noise_reduction_x": 4.41,
+      "blurx_psnr_before_db": 19.49,
+      "blurx_psnr_after_db": 19.68,
+      "blurx_psnr_gain_db": 0.19,
+      "gaia_dr3_star_recall_pct": 58.31
+    },
+    "emission_narrowband_nebulae": {
+      "held_out_images_tested": 48,
+      "noisex_psnr_before_db": 29.21,
+      "noisex_psnr_after_db": 27.08,
+      "noisex_psnr_gain_db": -2.12,
+      "noisex_bg_noise_reduction_x": 4.08,
+      "blurx_psnr_before_db": 22.32,
+      "blurx_psnr_after_db": 22.92,
+      "blurx_psnr_gain_db": 0.6,
+      "gaia_dr3_star_recall_pct": 72.49
+    },
+    "galaxies_and_galaxy_clusters": {
+      "held_out_images_tested": 29,
+      "noisex_psnr_before_db": 28.46,
+      "noisex_psnr_after_db": 30.97,
+      "noisex_psnr_gain_db": 2.51,
+      "noisex_bg_noise_reduction_x": 2.89,
+      "blurx_psnr_before_db": 26.22,
+      "blurx_psnr_after_db": 26.95,
+      "blurx_psnr_gain_db": 0.73,
+      "gaia_dr3_star_recall_pct": 83.82
+    },
+    "official_nasa_space_telescopes": {
+      "held_out_images_tested": 63,
+      "noisex_psnr_before_db": 30.61,
+      "noisex_psnr_after_db": 34.76,
+      "noisex_psnr_gain_db": 4.15,
+      "noisex_bg_noise_reduction_x": 3.77,
+      "blurx_psnr_before_db": 29.39,
+      "blurx_psnr_after_db": 30.76,
+      "blurx_psnr_gain_db": 1.38,
+      "gaia_dr3_star_recall_pct": null
+    },
+    "star_clusters_and_widefield_crowded": {
+      "held_out_images_tested": 19,
+      "noisex_psnr_before_db": 33.35,
+      "noisex_psnr_after_db": 31.17,
+      "noisex_psnr_gain_db": -2.18,
+      "noisex_bg_noise_reduction_x": 2.93,
+      "blurx_psnr_before_db": 22.87,
+      "blurx_psnr_after_db": 23.8,
+      "blurx_psnr_gain_db": 0.93,
+      "gaia_dr3_star_recall_pct": 75.15
+    }
+  },
+  "elapsed_sec": 197.47
+}

@@ -1,0 +1,381 @@
+"""NAFNet-Based Neural Architectures for Narrowband Deconvolution, Denoising & Star Removal.
+
+All three models are pure PyTorch `nn.Module` implementations designed for:
+  1. High-speed FP16 CUDA mixed-precision tiled inference (`H, W` multiples of 16)
+  2. 100% static & dynamic ONNX export compatibility (`.mean(dim=(2, 3), keepdim=True)`
+     in Simplified Channel Attention instead of `AdaptiveAvgPool2d`; `PixelShuffle(2)`
+     upsampling; pure tensor `LayerNorm2d`)
+  3. Physics-guided conditioning channels (`PSFField`, `sigma_map`, `snr_gate`,
+     `filter_code`, and `macro_bg_lowpass_64px`).
+"""
+
+from __future__ import annotations
+
+from typing import Sequence, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class LayerNorm2d(nn.Module):
+    """Channel-wise 2D Layer Normalization safe for FP16 autocast and ONNX export."""
+
+    def __init__(self, channels: int, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(1, channels, 1, 1))
+        self.bias = nn.Parameter(torch.zeros(1, channels, 1, 1))
+        self.eps = float(eps)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        orig_dtype = x.dtype
+        x_f32 = x.float()
+        mu = x_f32.mean(dim=1, keepdim=True)
+        var = (x_f32 - mu).pow(2).mean(dim=1, keepdim=True)
+        y = (x_f32 - mu) * torch.rsqrt(var + self.eps)
+        return y.to(orig_dtype) * self.weight + self.bias
+
+
+class SimpleGate(nn.Module):
+    """Activation-free multiplicative channel gating (`x1 * x2`)."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x1, x2 = x.chunk(2, dim=1)
+        return x1 * x2
+
+
+class SimplifiedChannelAttention(nn.Module):
+    """ONNX-safe global channel attention using `mean(dim=(2, 3), keepdim=True)`."""
+
+    def __init__(self, channels: int) -> None:
+        super().__init__()
+        self.proj = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        pooled = x.mean(dim=(2, 3), keepdim=True)
+        return x * self.proj(pooled)
+
+
+def _drop_path(x: torch.Tensor, drop_prob: float, training: bool) -> torch.Tensor:
+    """Stochastic Depth (DropPath) per-sample residual regularizer (zero params, ONNX/eval no-op)."""
+    if drop_prob <= 0.0 or not training:
+        return x
+    keep_prob = 1.0 - drop_prob
+    shape = (x.shape[0],) + (1,) * (x.ndim - 1)
+    mask = x.new_empty(shape).bernoulli_(keep_prob)
+    return x.div(keep_prob) * mask
+
+
+class NAFBlock(nn.Module):
+    """Nonlinear Activation Free Block with depthwise 3x3 conv, SimpleGate, SCA, and optional DropPath."""
+
+    def __init__(
+        self,
+        channels: int,
+        dw_expand: int = 2,
+        ffn_expand: int = 2,
+        dilation: int = 1,
+        drop_path: float = 0.0,
+    ) -> None:
+        super().__init__()
+        self.drop_path = float(drop_path)
+        dw_ch = channels * dw_expand
+        ffn_ch = channels * ffn_expand
+
+        self.norm1 = LayerNorm2d(channels)
+        self.conv1 = nn.Conv2d(channels, dw_ch, kernel_size=1, bias=True)
+        self.conv2 = nn.Conv2d(
+            dw_ch,
+            dw_ch,
+            kernel_size=3,
+            padding=dilation,
+            dilation=dilation,
+            groups=dw_ch,
+            bias=True,
+        )
+        self.sg1 = SimpleGate()
+        self.sca = SimplifiedChannelAttention(dw_ch // 2)
+        self.conv3 = nn.Conv2d(dw_ch // 2, channels, kernel_size=1, bias=True)
+
+        self.norm2 = LayerNorm2d(channels)
+        self.ffn1 = nn.Conv2d(channels, ffn_ch, kernel_size=1, bias=True)
+        self.sg2 = SimpleGate()
+        self.ffn2 = nn.Conv2d(ffn_ch // 2, channels, kernel_size=1, bias=True)
+
+        # Initialized to 0.2 so identity skip dominates initially while first-step gradients flow
+        self.beta = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
+        self.gamma = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.norm1(x)
+        y = self.conv1(y)
+        y = self.conv2(y)
+        y = self.sg1(y)
+        y = self.sca(y)
+        y = self.conv3(y)
+        x = x + _drop_path(y * self.beta, self.drop_path, self.training)
+
+        z = self.norm2(x)
+        z = self.ffn1(z)
+        z = self.sg2(z)
+        z = self.ffn2(z)
+        return x + _drop_path(z * self.gamma, self.drop_path, self.training)
+
+
+class MultiScaleDilatedContextBlock(nn.Module):
+    """Parallel dilated depthwise context fusion (`dilation = 1, 2, 4, 8`) for giant OIII star halos."""
+
+    def __init__(self, channels: int, dilations: Tuple[int, ...] = (1, 2, 4, 8)) -> None:
+        super().__init__()
+        self.norm = LayerNorm2d(channels)
+        branch_ch = max(channels // 2, 16)
+        self.in_proj = nn.Conv2d(channels, branch_ch, kernel_size=1, bias=True)
+        self.branches = nn.ModuleList(
+            [
+                nn.Conv2d(
+                    branch_ch,
+                    branch_ch,
+                    kernel_size=3,
+                    padding=d,
+                    dilation=d,
+                    groups=branch_ch,
+                    bias=True,
+                )
+                for d in dilations
+            ]
+        )
+        fused_ch = branch_ch * len(dilations)
+        self.fuse = nn.Conv2d(fused_ch, channels * 2, kernel_size=1, bias=True)
+        self.sg = SimpleGate()
+        self.sca = SimplifiedChannelAttention(channels)
+        self.out_proj = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
+        self.scale = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.in_proj(self.norm(x))
+        multi = torch.cat([branch(feat) for branch in self.branches], dim=1)
+        y = self.sg(self.fuse(multi))
+        y = self.sca(y)
+        y = self.out_proj(y)
+        return x + y * self.scale
+
+
+class _NAFBackbone(nn.Module):
+    """4-stage encoder-decoder NAFNet backbone with PixelShuffle(2) upsampling."""
+
+    def __init__(
+        self,
+        in_ch: int,
+        width: int,
+        enc_blks: Sequence[int] = (2, 3, 4, 6),
+        mid_blks: int = 4,
+        dec_blks: Sequence[int] = (2, 2, 2, 2),
+        dilated_bottleneck: bool = False,
+    ) -> None:
+        super().__init__()
+        if len(enc_blks) != len(dec_blks):
+            raise ValueError("enc_blks and dec_blks must have the same number of stages")
+
+        self.intro = nn.Conv2d(in_ch, width, kernel_size=3, padding=1, bias=True)
+        self.encoders = nn.ModuleList()
+        self.downs = nn.ModuleList()
+        self.ups = nn.ModuleList()
+        self.decoders = nn.ModuleList()
+
+        ch = width
+        for n_blk in enc_blks:
+            self.encoders.append(nn.Sequential(*[NAFBlock(ch) for _ in range(int(n_blk))]))
+            self.downs.append(nn.Conv2d(ch, ch * 2, kernel_size=2, stride=2, bias=True))
+            ch *= 2
+
+        mid_layers: list[nn.Module] = []
+        if dilated_bottleneck:
+            mid_layers.append(MultiScaleDilatedContextBlock(ch, dilations=(1, 2, 4, 8)))
+        for idx in range(int(mid_blks)):
+            mid_layers.append(NAFBlock(ch))
+            if dilated_bottleneck and idx == (int(mid_blks) // 2 - 1):
+                mid_layers.append(MultiScaleDilatedContextBlock(ch, dilations=(1, 2, 4, 8)))
+        self.middle_blks = nn.Sequential(*mid_layers)
+
+        for n_blk in dec_blks:
+            self.ups.append(
+                nn.Sequential(
+                    nn.Conv2d(ch, ch * 2, kernel_size=1, bias=False),
+                    nn.PixelShuffle(2),
+                )
+            )
+            ch //= 2
+            self.decoders.append(nn.Sequential(*[NAFBlock(ch) for _ in range(int(n_blk))]))
+
+        self.out_width = ch
+
+    def set_drop_path_rate(self, max_rate: float) -> None:
+        """Assign depth-scaled Stochastic Depth rate `[0 .. max_rate]` across all NAFBlocks."""
+        blks = [m for m in self.modules() if isinstance(m, NAFBlock)]
+        n = len(blks)
+        for i, b in enumerate(blks):
+            b.drop_path = float(max_rate) * (i / max(n - 1, 1))
+
+    def forward_features(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.intro(x)
+        skips: list[torch.Tensor] = []
+        for enc, down in zip(self.encoders, self.downs):
+            feat = enc(feat)
+            skips.append(feat)
+            feat = down(feat)
+
+        feat = self.middle_blks(feat)
+
+        for up, dec, skip in zip(self.ups, self.decoders, reversed(skips)):
+            feat = up(feat)
+            feat = feat + skip
+            feat = dec(feat)
+        return feat
+
+
+class BlurXNet(nn.Module):
+    """Spatially-Varying PSF-Conditioned Narrowband Neural Deconvolution Network.
+
+    Inputs `[B, 7, H, W]`:
+      `[stretched_img, norm_fwhm_maj, norm_fwhm_min, cos2theta, sin2theta, norm_target_fwhm, halo_adj]`
+    Returns `[B, 1, H, W]` sharpened stretched plane in `[0, 1]`.
+    """
+
+    def __init__(
+        self,
+        in_ch: int = 7,
+        out_ch: int = 1,
+        width: int = 32,
+        enc_blks: Sequence[int] = (2, 3, 4, 6),
+        mid_blks: int = 4,
+        dec_blks: Sequence[int] = (2, 2, 2, 2),
+    ) -> None:
+        super().__init__()
+        self.in_ch = int(in_ch)
+        self.out_ch = int(out_ch)
+        self.width = int(width)
+        self.backbone = _NAFBackbone(
+            in_ch=self.in_ch,
+            width=self.width,
+            enc_blks=enc_blks,
+            mid_blks=mid_blks,
+            dec_blks=dec_blks,
+            dilated_bottleneck=False,
+        )
+        self.ending = nn.Conv2d(self.width, self.out_ch, kernel_size=3, padding=1, bias=True)
+        nn.init.normal_(self.ending.weight, mean=0.0, std=1e-3)
+        nn.init.zeros_(self.ending.bias)
+
+    def set_drop_path_rate(self, max_rate: float) -> None:
+        self.backbone.set_drop_path_rate(max_rate)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.backbone.forward_features(x)
+        delta = self.ending(feat)
+        return torch.clamp(x[:, 0 : self.out_ch] + delta, 0.0, 1.0)
+
+
+class NoiseXNet(nn.Module):
+    """Sony IMX492 CMOS Physics-Conditioned Narrowband Neural Denoising Network.
+
+    Inputs `[B, 4, H, W]`:
+      `[stretched_img, sigma_map_stretched, snr_gate, filter_code_map]`
+    Returns `[B, 1, H, W]` denoised stretched plane in `[0, 1]`.
+    """
+
+    def __init__(
+        self,
+        in_ch: int = 4,
+        out_ch: int = 1,
+        width: int = 40,
+        enc_blks: Sequence[int] = (2, 3, 4, 6),
+        mid_blks: int = 4,
+        dec_blks: Sequence[int] = (2, 2, 2, 2),
+    ) -> None:
+        super().__init__()
+        self.in_ch = int(in_ch)
+        self.out_ch = int(out_ch)
+        self.width = int(width)
+        self.backbone = _NAFBackbone(
+            in_ch=self.in_ch,
+            width=self.width,
+            enc_blks=enc_blks,
+            mid_blks=mid_blks,
+            dec_blks=dec_blks,
+            dilated_bottleneck=False,
+        )
+        self.ending = nn.Conv2d(self.width, self.out_ch, kernel_size=3, padding=1, bias=True)
+        nn.init.normal_(self.ending.weight, mean=0.0, std=1e-3)
+        nn.init.zeros_(self.ending.bias)
+
+    def set_drop_path_rate(self, max_rate: float) -> None:
+        self.backbone.set_drop_path_rate(max_rate)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.backbone.forward_features(x)
+        delta = self.ending(feat)
+        return torch.clamp(x[:, 0 : self.out_ch] + delta, 0.0, 1.0)
+
+
+class StarXNet(nn.Module):
+    """Multi-Scale Dilated Narrowband Star & OIII Halo Extraction Network.
+
+    Inputs `[B, 2, H, W]`:
+      `[stretched_img, macro_bg_lowpass_64px]`
+    Dual-head strictly non-negative stellar flux decomposition:
+      `star_layer = F.softplus(raw_star) * torch.sigmoid(star_gate)`
+    Returns `[B, 1, H, W]` starless stretched plane `clamp(x[:, 0:1] - star_layer, 0, 1)`.
+    """
+
+    def __init__(
+        self,
+        in_ch: int = 2,
+        out_ch: int = 1,
+        width: int = 36,
+        enc_blks: Sequence[int] = (2, 3, 4, 6),
+        mid_blks: int = 4,
+        dec_blks: Sequence[int] = (2, 2, 2, 2),
+    ) -> None:
+        super().__init__()
+        self.in_ch = int(in_ch)
+        self.out_ch = int(out_ch)
+        self.width = int(width)
+        self.backbone = _NAFBackbone(
+            in_ch=self.in_ch,
+            width=self.width,
+            enc_blks=enc_blks,
+            mid_blks=mid_blks,
+            dec_blks=dec_blks,
+            dilated_bottleneck=True,
+        )
+        # Dual head: [raw_star, star_gate]
+        self.star_head = nn.Conv2d(
+            self.width,
+            self.out_ch * 2,
+            kernel_size=3,
+            padding=1,
+            bias=True,
+        )
+        nn.init.normal_(self.star_head.weight, mean=0.0, std=1e-3)
+        nn.init.zeros_(self.star_head.bias)
+
+    def _raw_delta(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.backbone.forward_features(x)
+        head = self.star_head(feat)
+        raw_delta, gate = head.chunk(2, dim=1)
+        return raw_delta * (1.0 + torch.tanh(gate))
+
+    def predict_star_layer(self, x: torch.Tensor) -> torch.Tensor:
+        """Predict strictly non-negative stellar + halo flux layer `[B, out_ch, H, W]`."""
+        neg_d = -self._raw_delta(x)
+        clamped = torch.clamp(neg_d, 0.0, 1.0)
+        if self.training:
+            return neg_d + (clamped - neg_d).detach()
+        return clamped
+
+    def set_drop_path_rate(self, max_rate: float) -> None:
+        self.backbone.set_drop_path_rate(max_rate)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        star_layer = self.predict_star_layer(x)
+        return torch.clamp(x[:, 0 : self.out_ch] - star_layer, 0.0, 1.0)

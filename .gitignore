@@ -1,0 +1,39 @@
+# Python & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+
+# Local virtual environments, pip caches, and temp folders
+.venv/
+venv/
+.py312_packages/
+.pip_cache/
+.tmp/
+
+# Large astronomical datasets, FITS banks, and training checkpoints
+datasets/
+checkpoints/
+tests/siril_e2e_workdir/
+*.fit
+*.fits
+*.fts
+*.npz
+*.npy
+*.bak
+
+# Large trained neural weights (>50MB each) are hosted on GitHub Releases (`v4.0.0`)
+# Run `python download_weights.py` to fetch all v4 .pt and .onnx weights automatically!
+models/*.pt
+models/*.onnx
+models/previews/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
