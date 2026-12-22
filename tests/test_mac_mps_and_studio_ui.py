@@ -288,7 +288,8 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
                 self.assertTrue(win.preview_active)
                 self.assertGreaterEqual(mock_siril.set_calls, 1)
 
-                # Now trigger Full Apply on Tab 0 (BlurX) and verify locked undo_save_state!
+                # Now trigger Full Apply on Tab 0 (BlurX) and verify locked undo_save_state + auto-close!
+                self.assertTrue(win.chk_auto_close.isChecked())
                 win._on_apply_clicked()
                 loop2 = QEventLoop()
                 win._worker.finished.connect(loop2.quit)
@@ -298,7 +299,14 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
 
                 self.assertEqual(errors, [], f"Full Apply failed: {errors}")
                 self.assertEqual(len(mock_siril.undo_calls), 1)
-                win.close()
+                self.assertFalse(win._roi_preview_dirty)
+
+                # Wait 650ms for auto-close timer (450ms) to close the window cleanly!
+                loop_close = QEventLoop()
+                QTimer.singleShot(650, loop_close.quit)
+                loop_close.exec()
+                app.processEvents()
+                self.assertFalse(win.isVisible(), "Window should auto-close after Apply when chk_auto_close is checked!")
             except Exception as exc:
                 errors.append(str(exc))
             finally:
@@ -310,6 +318,38 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         done_loop.exec()
         self.assertEqual(errors, [])
         self.assertEqual(len(mock_siril.undo_calls), 1)
+
+    def test_single_instance_ipc_handoff_prevents_duplicate_windows(self) -> None:
+        """Verify QLocalServer single-instance guard yields idle window when a second instance connects."""
+        from PyQt6.QtCore import QEventLoop, QTimer
+        from PyQt6.QtNetwork import QLocalSocket
+        from PyQt6.QtWidgets import QApplication
+        import rc_astro_siril.studio_ui as sui
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        sui.launch_nebula_glass_studio(siril_iface=None, initial_tab=0, single_instance=True)
+        app.processEvents()
+
+        win1 = next(w for w in app.topLevelWidgets() if w.__class__.__name__ == "NebulaGlassStudioWindow" and w.isVisible())
+        self.assertIsNotNone(win1._ipc_server)
+
+        # Simulate a second Siril script process connecting with YIELD_OR_RAISE
+        sock = QLocalSocket()
+        sock.connectToServer("SC_Astra_NebulaGlass_Studio_v4")
+        self.assertTrue(sock.waitForConnected(500))
+        sock.write(b"YIELD_OR_RAISE")
+        sock.flush()
+
+        # Process Qt event loop so server slot replies CLOSING and schedules win1.close()
+        loop = QEventLoop()
+        QTimer.singleShot(250, loop.quit)
+        loop.exec()
+        app.processEvents()
+
+        reply = bytes(sock.readAll()).decode("utf-8", errors="ignore").strip()
+        sock.disconnectFromServer()
+        self.assertEqual(reply, "CLOSING")
+        self.assertFalse(win1.isVisible(), "Idle first window must close automatically when a new instance launches!")
 
 
 if __name__ == "__main__":

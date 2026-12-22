@@ -460,6 +460,7 @@ def launch_nebula_glass_studio(
     initial_theme: Optional[str] = None,
     auto_close_ms: Optional[int] = None,
     screenshot_out_path: Optional[str] = None,
+    single_instance: bool = True,
 ) -> int:
     """
     Launch the NebulaGlass Studio PyQt6 Workstation (`initial_tab`: 0=BXT, 1=SXT, 2=NXT, 3=1-Click Pipeline).
@@ -475,6 +476,7 @@ def launch_nebula_glass_studio(
         QPainterPath,
         QPen,
     )
+    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
     from PyQt6.QtWidgets import (
         QApplication,
         QButtonGroup,
@@ -1028,7 +1030,10 @@ def launch_nebula_glass_studio(
             self.fits_ctx: Optional[FITSContext] = None
             self.cached_siril_stars: Optional[list] = None
             self.preview_active: bool = False
+            self._roi_preview_dirty: bool = False
             self._standalone_meta: dict = {}
+            self._ipc_server: Optional[QLocalServer] = None
+            self._ipc_server_name: Optional[str] = None
 
             self._worker: Optional[StudioPipelineWorker] = None
             self._exec_kind: str = "roi"
@@ -1238,12 +1243,18 @@ def launch_nebula_glass_studio(
 
             self.btn_apply = QPushButton("▶ 应用到全图")
             self.btn_apply.setObjectName("ApplyActionBtn")
+            self.chk_auto_close = QCheckBox("应用后关闭")
+            self.chk_auto_close.setChecked(self.siril is not None)
+            self.chk_auto_close.setToolTip(
+                "勾选后，全图应用完成并写回 Siril 时自动关闭本窗口并释放脚本进程；取消勾选可在全图完成后留在窗口内拉帘对比。"
+            )
             self.btn_close = QPushButton("关闭")
 
             bot_lay.addWidget(self.btn_preview)
             bot_lay.addWidget(self.btn_reset)
             bot_lay.addWidget(self.progress_bar, 1)
             bot_lay.addWidget(self.btn_cancel)
+            bot_lay.addWidget(self.chk_auto_close)
             bot_lay.addWidget(self.btn_apply)
             bot_lay.addWidget(self.btn_close)
             outer.addLayout(bot_lay)
@@ -1763,7 +1774,7 @@ def launch_nebula_glass_studio(
         def _restore_original_preview(self, silent: bool = False) -> None:
             if self.orig_pixels is None:
                 return
-            if self.siril is not None and self.preview_active:
+            if self.siril is not None and self._roi_preview_dirty:
                 try:
                     with self.siril.image_lock():
                         self.siril.set_image_pixeldata(self.orig_pixels)
@@ -1771,6 +1782,7 @@ def launch_nebula_glass_studio(
                     pass
             self.viewport_pixels = self.orig_pixels.copy()
             self.preview_active = False
+            self._roi_preview_dirty = False
             self.btn_reset.setEnabled(False)
             self.viewport.set_images(self.orig_pixels, None)
             self._refresh_hud_labels()
@@ -1787,7 +1799,7 @@ def launch_nebula_glass_studio(
                 QMessageBox.warning(self, "未选择模块", "请至少勾选一个处理阶段。")
                 return
 
-            if self.preview_active and self.siril is not None:
+            if self._roi_preview_dirty and self.siril is not None:
                 self._restore_original_preview(silent=True)
 
             self._exec_kind = "pipeline_step"
@@ -1804,19 +1816,35 @@ def launch_nebula_glass_studio(
                 dt = time.perf_counter() - self._pipeline_t0
                 self._set_busy(False)
                 self.preview_active = True
+                self._roi_preview_dirty = False
                 self.btn_reset.setEnabled(False)
                 self.viewport.set_images(self._before_pipeline_snapshot, self.orig_pixels, stage_caption="全图已完成")
                 self._refresh_hud_labels()
                 self.progress_bar.setValue(100)
                 if self.siril is None and self.filename:
                     # Offer optional save in standalone mode
-                    self.progress_bar.setFormat(f"✅ 全图处理完成 ({dt:.2f}s) • 左右拖动右侧拉帘对比前后效果")
+                    self.progress_bar.setFormat(f"✦ 全图处理完成 ({dt:.2f}s) • 左右拖动右侧拉帘对比前后效果")
                 else:
-                    self.progress_bar.setFormat(f"✅ 全图处理完成 ({dt:.2f}s) • 已写入 Siril 并建立 Ctrl+Z 撤销点")
                     try:
                         self.siril.reset_progress()
+                        self.siril.log(
+                            f"[SC_Astra] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。",
+                            mod_bxt.s.LogColor.GREEN if getattr(mod_bxt, "s", None) is not None else None,
+                        )
                     except Exception:
-                        pass
+                        try:
+                            self.siril.log(f"[SC_Astra] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。")
+                        except Exception:
+                            pass
+                    if self.chk_auto_close.isChecked():
+                        self.progress_bar.setFormat(
+                            f"✦ 全图处理完成 ({dt:.2f}s) • 已写入 Siril (Ctrl+Z 可撤销)，窗口自动关闭中..."
+                        )
+                        QTimer.singleShot(450, self.close)
+                    else:
+                        self.progress_bar.setFormat(
+                            f"✦ 全图处理完成 ({dt:.2f}s) • 已写入 Siril 并建立 Ctrl+Z 撤销点"
+                        )
                 return
 
             st = self._pipeline_queue.pop(0)
@@ -1917,6 +1945,7 @@ def launch_nebula_glass_studio(
 
                     self.viewport_pixels = preview_buf
                     self.preview_active = True
+                    self._roi_preview_dirty = True
                     self.btn_reset.setEnabled(True)
 
                     # Show zoomed ROI directly in the interactive Before/After split-screen canvas!
@@ -1973,13 +2002,68 @@ def launch_nebula_glass_studio(
             except Exception as exc:
                 self._on_worker_failed(f"结果回写阶段发生异常: {exc}", traceback.format_exc())
 
+        def attach_single_instance_server(self, server: QLocalServer, server_name: str) -> None:
+            """Bind IPC server so subsequent Siril launches never stack duplicate SC_Astra windows."""
+            server.setParent(self)
+            self._ipc_server = server
+            self._ipc_server_name = server_name
+            server.newConnection.connect(self._on_ipc_client_connected)
+
+        def _on_ipc_client_connected(self) -> None:
+            try:
+                srv = self._ipc_server
+                if srv is None:
+                    return
+                while srv.hasPendingConnections():
+                    sock = srv.nextPendingConnection()
+                    if sock is None:
+                        continue
+                    sock.waitForReadyRead(200)
+                    cmd = bytes(sock.readAll()).decode("utf-8", errors="ignore").strip()
+                    is_busy = bool(self._worker is not None and self._worker.isRunning())
+                    if cmd == "YIELD_OR_RAISE":
+                        if is_busy:
+                            sock.write(b"BUSY")
+                            sock.flush()
+                            sock.waitForBytesWritten(200)
+                            sock.disconnectFromServer()
+                            self.showNormal()
+                            self.raise_()
+                            self.activateWindow()
+                        else:
+                            sock.write(b"CLOSING")
+                            sock.flush()
+                            sock.waitForBytesWritten(200)
+                            sock.disconnectFromServer()
+                            try:
+                                srv.close()
+                                if self._ipc_server_name:
+                                    QLocalServer.removeServer(self._ipc_server_name)
+                            except Exception:
+                                pass
+                            self._ipc_server = None
+                            QTimer.singleShot(0, self.close)
+                            return
+                    else:
+                        sock.disconnectFromServer()
+            except Exception:
+                pass
+
         def closeEvent(self, event: Any) -> None:  # noqa: N802
             self._pipeline_queue.clear()
             if self._worker is not None and self._worker.isRunning():
                 self._worker.request_cancel()
                 self._worker.wait(3000)
-            if self.preview_active and self.siril is not None and self.orig_pixels is not None and self.btn_reset.isEnabled():
+            if self._roi_preview_dirty and self.siril is not None and self.orig_pixels is not None:
                 self._restore_original_preview(silent=True)
+            if self._ipc_server is not None:
+                try:
+                    self._ipc_server.close()
+                    if self._ipc_server_name:
+                        QLocalServer.removeServer(self._ipc_server_name)
+                except Exception:
+                    pass
+                self._ipc_server = None
             if self.siril is not None:
                 try:
                     self.siril.reset_progress()
@@ -1993,6 +2077,48 @@ def launch_nebula_glass_studio(
         app = QApplication(sys.argv)
         created_app = True
     app.setStyle("Fusion")
+
+    # Single-instance guard across Siril script launches (prevents stacking multiple windows!)
+    ipc_server_name = "SC_Astra_NebulaGlass_Studio_v4"
+    ipc_server: Optional[QLocalServer] = None
+    if single_instance and not screenshot_out_path:
+        probe = QLocalSocket()
+        probe.connectToServer(ipc_server_name)
+        if probe.waitForConnected(250):
+            probe.write(b"YIELD_OR_RAISE")
+            probe.flush()
+            probe.waitForReadyRead(600)
+            reply = bytes(probe.readAll()).decode("utf-8", errors="ignore").strip()
+            probe.disconnectFromServer()
+            if reply == "BUSY":
+                if siril_iface is not None:
+                    try:
+                        siril_iface.log(
+                            "[SC_Astra] 已有 SC_Astra 窗口正在执行推理，已将其置顶显示（防止多开冲突）。"
+                        )
+                    except Exception:
+                        pass
+                return 0
+            # Existing idle window replied CLOSING; wait briefly for it to release server & Siril pipe
+            for _ in range(30):
+                time.sleep(0.05)
+                chk = QLocalSocket()
+                chk.connectToServer(ipc_server_name)
+                still_up = chk.waitForConnected(60)
+                if still_up:
+                    chk.disconnectFromServer()
+                else:
+                    break
+        else:
+            # Clean up any stale socket left by an earlier crash
+            QLocalServer.removeServer(ipc_server_name)
+
+        srv = QLocalServer()
+        if not srv.listen(ipc_server_name):
+            QLocalServer.removeServer(ipc_server_name)
+            srv.listen(ipc_server_name)
+        if srv.isListening():
+            ipc_server = srv
 
     # Guarantee crisp CJK, symbol & UI typography even when rendered under headless QT_QPA_PLATFORM=offscreen
     if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
@@ -2010,10 +2136,14 @@ def launch_nebula_glass_studio(
                 QFontDatabase.addApplicationFont(_fp)
 
     win = NebulaGlassStudioWindow(siril=siril_iface, start_tab=initial_tab)
+    if ipc_server is not None:
+        win.attach_single_instance_server(ipc_server, ipc_server_name)
     if initial_theme in ("obsidian", "night_red", "daylight"):
         win._theme_idx = win._theme_cycle.index(initial_theme)
         win._apply_current_theme()
     win.show()
+    win.raise_()
+    win.activateWindow()
 
     if screenshot_out_path:
         def _capture_and_quit() -> None:
