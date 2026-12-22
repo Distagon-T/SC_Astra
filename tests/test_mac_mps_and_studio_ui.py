@@ -963,6 +963,54 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             win3.close()
             app.processEvents()
 
+    def test_starx_v5_6channel_presets_filament_guard_and_architecture(self) -> None:
+        """Verify StarXNetV2 4-channel architecture, 6-channel presets/reference guide, and anisotropic filament guard."""
+        import torch
+        import RC_StarXTerminator as mod_sxt
+        from rc_astro_siril import i18n
+        from rc_astro_siril.architectures import StarXNetV2
+        from rc_astro_siril.sensor_physics import analyze_fits_context
+
+        # 1. Verify StarXNetV2 4-channel multi-scale architecture & non-brightening invariant
+        net = StarXNetV2(in_ch=4, out_ch=1, width=16).eval()
+        for hw in (128, 192):
+            x = torch.rand(1, 4, hw, hw)
+            with torch.no_grad():
+                y = net(x)
+            self.assertEqual(tuple(y.shape), (1, 1, hw, hw))
+            self.assertTrue(bool(torch.all(y <= x[:, 0:1] + 1e-6)))
+            self.assertTrue(bool(torch.all(y >= 0.0)))
+
+        # 2. Verify all 9 StarX 6-channel presets & bilingual reference tables
+        self.assertEqual(len(mod_sxt.STARX_CHANNEL_REFERENCE_GUIDE), 9)
+        self.assertEqual(len(i18n.STARX_CHANNEL_REFERENCE_GUIDE_EN), 9)
+        for _bk, _lbl, _hs, _kg, _ov, _note, p_title in mod_sxt.STARX_CHANNEL_REFERENCE_GUIDE:
+            self.assertIn(p_title, mod_sxt.STARX_PRESETS)
+
+        dummy_2d = np.full((128, 128), 0.02, dtype=np.float32)
+        for f_hdr, expected_sub in [
+            ("Ha", "Ha"),
+            ("OIII", "OIII"),
+            ("SII", "SII"),
+            ("Red", "Red"),
+            ("Green", "Green"),
+            ("Blue", "Blue"),
+        ]:
+            ctx = analyze_fits_context(dummy_2d, header_dict={"FILTER": f_hdr})
+            rec = mod_sxt.recommend_starx_preset_for_context(ctx)
+            self.assertIn(expected_sub, rec)
+
+        # 3. Verify anisotropic filament guard protects 1D ionization fronts while vetoing round shelf stars
+        yy, xx = np.mgrid[0:128, 0:128].astype(np.float32)
+        rng_f = np.random.default_rng(123)
+        base_noise = rng_f.normal(0.0, 0.004, (128, 128)).astype(np.float32)
+        ionization_front = 0.42 + 0.32 / (1.0 + np.exp(-(yy - 40.0) / 2.2))
+        round_star = 0.24 * np.exp(-0.5 * (((yy - 92.0) ** 2 + (xx - 64.0) ** 2) / (1.9 ** 2)))
+        scene = np.clip(ionization_front + round_star + base_noise, 0.0, 1.0).astype(np.float32)
+        f_guard = processors._compute_anisotropic_filament_guard(scene)
+        self.assertGreater(float(np.mean(f_guard[40, 32:96])), 0.35)
+        self.assertLess(float(f_guard[92, 64]), 0.10)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

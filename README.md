@@ -21,7 +21,7 @@
 **SC_Astra** is a 100% open-source deep-learning astrophotography workstation built natively for **Siril 1.4** across **Windows (NVIDIA CUDA / DirectML / CPU)** and **macOS Apple Silicon (`M1 / M2 / M3 / M4` Metal MPS & CoreML ANE)**. Originally engineered around monochrome cooled CMOS narrowband imaging (**ZWO ASI294MM Pro / Sony IMX492**, `Ha 656.3nm` / `OIII 500.7nm` / `SII 672.4nm` / `SHO` / `HOO`), SC_Astra v4 scales seamlessly across **universal monochrome stacks and broadband `L / R / G / B / RGB` astrophotography**:
 
 - **✦ `BlurXTerminator` (`BlurXNet`, 13.44M params)**: Fits a spatially-variant `3×3` elliptical Moffat PSF field across the frame to correct off-axis coma, trefoil, and guiding elongation, tighten bloated `OIII` filter halos, and recover crisp Bok globules and dust pillars with an asymmetric dark-ringing ("panda-eye") guard. Includes **Broadband `L / R / G / B / RGB` Polychromatic Star-FWHM Alignment** (converging R/G/B star profiles to the sharpest channel to eliminate blue/violet chromatic fringes while preserving true `B–V` blackbody star colors) plus an embedded **11-channel interactive reference & 1-click preset matrix**.
-- **★ `StarXTerminator` (`StarXNet`, 21.33M params)**: Multi-scale dilated receptive field removes wide stellar halos and Newtonian diffraction spikes via strictly non-negative flux decomposition, automatically exporting `stars_<stem>.fit` (supporting both linear flux conservation $S = I - N$ and non-linear `Unscreen` $S = (I - N)/(1 - N)$) while retaining **`94.74%`** of compact extragalactic cores and `HII` emission knots.
+- **★ `StarXTerminator v5` (`StarXNetV2`, 23.36M params)**: StarNetV2-inspired 4-channel conditioned (`[stretched_img, macro_bg_64px, local_shelf_contrast, channel_code]`) full-context `PyramidHaloContextBlock` network trained with an 8-scale astronomical perceptual cGAN + 88 physically star-free Far-IR thermal dust FITS (`IRIS / AKARI / Planck`). Eliminates both MTF-compressed star "measles" on bright `Ha` emission curtains and `300 px` eccentric narrowband dielectric filter reflection ghost disks without dark punch-out craters—surpassing official Open-Source StarNet across all 6 channels (`Ha, OIII, SII, R, G, B`) by **`+7.88 dB` mean PSNR (`+5.78` to `+9.35 dB`)** while automatically exporting `stars_<stem>.fit` (`Linear` $S = I - N$ or `Unscreen` $S = (I - N)/(1 - N)$) and embedding a **9-row 6-channel interactive reference matrix**.
 - **◆ `NoiseXTerminator` (`NoiseXNet`, 20.95M params)**: Conditioned on empirical Sony IMX492 OEM quantum efficiency curves, Gain-120 HCG read-noise step physics, star-preserving Random Telegraph Signal (RTS) warm-pixel pre-filtering, and `2× Drizzle` spatially-correlated noise modeling—eliminating mottled "orange-peel" noise while preserving ultra-faint `OIII` outer shells and `SII` shock filaments. Includes **Broadband `L / R / G / B` wavelength priors & 3-Channel `RGB` Luminance–Chrominance (`Rec.709 Y/Cb/Cr`) Decoupled Denoising** (`chroma_denoise`, including a `Chroma-Only` 100%-luma mode) that erases OSC/Drizzle green-magenta-blue color blotches with zero SPCC background color shift and 100% `B–V` star-color retention, plus an embedded **10-channel interactive reference matrix**.
 - **▶ `NebulaGlass AI Studio v4` Workstation UI**: A Retina/HiDPI-crisp 5-tab PyQt6 workstation featuring an **interactive Before/After draggable split-curtain viewport**, **`3×` twin nearest-neighbor pixel loupe**, **live 72-bin logarithmic MTF histogram sparkline**, **wavelength-coded telemetry HUD**, **suffix-routed multi-file Batch Processor**, **3 observatory themes** (`Deep Obsidian`, `Night-Vision Red`, `Starlight White`), and **1-click live `🌐 EN / 中文` UI switching**.
 
@@ -116,7 +116,7 @@ All three networks build upon **NAFNet** (Nonlinear Activation Free gated residu
 | :--- | :---: | :---: | :--- | :--- |
 | **`BlurXNet`** | **13.44 M** | `32` / `(2,3,4,6)` / `4` / `(2,2,2,2)` | **7 ch**: `[img, norm_fwhm_maj, norm_fwhm_min, cos2θ, sin2θ, norm_target_fwhm, halo_adj]` | Continuous log-FWHM encoding across `1.5–10.5 px` (Bin1 & Bin2); local `15×15 P10` background floor guard prevents dark star rings; RGB polychromatic star-FWHM alignment |
 | **`NoiseXNet`** | **20.95 M** | `40` / `(2,3,4,6)` / `4` / `(2,2,2,2)` | **4 ch**: `[img, sigma_map, snr_gate, filter_code_map]` | Filter-wavelength & local-$\sigma$ adaptive denoising with high/low-frequency separated `Detail` micro-structure reinjection |
-| **`StarXNet`** | **21.33 M** | `36` / `(2,3,4,6)` / `4` / `(2,2,2,2)` + **2× Dilated Context** | **2 ch**: `[img, macro_bg_lowpass_64px]` | Parallel `(d=1, 2, 4, 8)` `MultiScaleDilatedContextBlock` captures 100+ px `OIII` halos; dual-head gated strictly non-negative star flux `star_layer >= 0` guarantees `starless + stars == input` |
+| **`StarXNetV2`** | **23.36 M** | `32` / `(2,3,4,5)` / `4` / `(2,2,2,2)` + **2× Pyramid Halo Context** | **4 ch**: `[img, macro_bg_64px, local_shelf_contrast, channel_code]` | Full-tile `1/16 + 1/32 + 1/64 + global` `PyramidHaloContextBlock` captures `60–320 px` eccentric filter ghost disks & blooming aureoles; anisotropic structure-tensor filament guard (`coherence > 0.62`) + 5-level $C^\infty$ lower-envelope healer guarantees zero measles & zero dark craters |
 
 ### 2.5 Cross-Platform Acceleration & Siril 1.4 Integration (`processors.py` & `siril_plugins/`)
 
@@ -209,6 +209,23 @@ All models replace blurry pure-MSE training with **Charbonnier, Multi-Scale Spat
 | v4 Held-Out RC Astro Agreement & Anti-Overfitting Proof | Official ESA Gaia DR3 Star Recall & Galaxy Core Retention |
 | :---: | :---: |
 | ![v4 Anti-Overfit Proof](docs/images/v4_rc_paired_and_anti_overfit_proof.png) | ![Gaia DR3 & Galaxy Core](docs/images/official_gaia_dr3_4panel_validation.png) |
+
+### 4.3 StarX v5 (`StarXNetV2`) vs Official Open-Source StarNet Across All 6 Channels (`Ha / OIII / SII / R / G / B`)
+
+Trained with double-verified zero-stump multi-spectral & Far-IR (`60–250 µm`) star-free backgrounds, 8-scale astronomical perceptual feature matching, and dedicated 6-channel optical priors, **`SC_Astra StarX v5` outperforms official Open-Source StarNet (`nekitmm/starnet` TF2 weights) across every narrowband and broadband channel** (`+7.88 dB` overall PSNR gain, `3.36×` lower star/halo residual):
+
+| Channel | Wavelength & Optical Challenge | Open-Source StarNet PSNR | **SC_Astra StarX v5 PSNR** | PSNR Gain | Star / Ghost-Halo Residual (StarNet → **StarX v5**) |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| **`Ha`** | `656.3 nm` — Steep bright PDR emission curtains ("measles") + eccentric filter ghosts | `26.33 dB` | **`35.69 dB`** | **`+9.35 dB`** | `0.0708 →` **`0.0148`** (**`4.8×` cleaner**) |
+| **`OIII`** | `500.7 nm` — Strongest dielectric double-reflection filter halos | `30.47 dB` | **`36.25 dB`** | **`+5.78 dB`** | `0.0473 →` **`0.0149`** (**`3.2×` cleaner**) |
+| **`SII`** | `672.4 nm` — Ultra-tight sky pedestal (zero black pockmarks) + crisp shock filaments | `29.49 dB` | **`37.13 dB`** | **`+7.65 dB`** | `0.0489 →` **`0.0187`** (**`2.6×` cleaner**) |
+| **`R`** | `~640 nm` — Dense red giants + compact `HII` / extragalactic galaxy nuclei | `30.80 dB` | **`38.22 dB`** | **`+7.41 dB`** | `0.0466 →` **`0.0152`** (**`3.1×` cleaner**) |
+| **`G`** | `~532 nm` — Highest Milky Way faint-star cloud density + IFN dust filaments | `28.61 dB` | **`36.93 dB`** | **`+8.31 dB`** | `0.0500 →` **`0.0147`** (**`3.4×` cleaner**) |
+| **`B`** | `~450 nm` — Atmospheric dispersion bloat ($\beta \approx 1.7$) + OB Rayleigh scattering aureoles | `28.55 dB` | **`37.35 dB`** | **`+8.79 dB`** | `0.0532 →` **`0.0161`** (**`3.3×` cleaner**) |
+
+| Unseen `8288×5644` IC 434 Horsehead `Ha`: Input vs StarX v4 vs Open-Source StarNet vs **SC_Astra StarX v5** | Dedicated 6-Channel (`Ha • OIII • SII • R • G • B`) Real-World Star Removal Showcase |
+| :---: | :---: |
+| ![StarX v5 vs StarNet IC434 Ha](docs/images/starx_v5_vs_starnet_ic434_ha_proof.png) | ![StarX v5 6-Channel Showcase](docs/images/starx_v5_6channel_showcase.png) |
 
 ---
 

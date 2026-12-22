@@ -29,11 +29,13 @@ WEIGHT_FILES: Dict[str, List[str]] = {
         "blurx_nb_v1.pt",
         "noisex_nb_v1.pt",
         "starx_nb_v1.pt",
+        "starx_nb_v2.pt",
     ],
     "onnx": [
         "blurx_nb_v1.onnx",
         "noisex_nb_v1.onnx",
         "starx_nb_v1.onnx",
+        "starx_nb_v2.onnx",
     ],
 }
 

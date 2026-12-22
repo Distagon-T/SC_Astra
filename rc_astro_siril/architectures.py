@@ -379,3 +379,141 @@ class StarXNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         star_layer = self.predict_star_layer(x)
         return torch.clamp(x[:, 0 : self.out_ch] - star_layer, 0.0, 1.0)
+
+
+class PyramidHaloContextBlock(nn.Module):
+    """Full-Tile (`512x512`) Pyramid Receptive-Field Module for Giant & Eccentric Filter Ghost Halos.
+
+    Combines 4 spatial context scales at the 1/16 bottleneck (`32x32` on `512x512` tiles):
+      1. Multi-rate dilated depthwise context (`dilation = 1, 2, 4, 8`)
+      2. Meso-halo `2x` pooled branch (`1/32` resolution, two `3x3` convs -> ~260px context)
+      3. Macro-ghost `4x` pooled branch (`1/64` resolution, dilated `3x3` convs -> full 512px context!)
+      4. Global illumination context (`mean(dim=(2, 3), keepdim=True)`)
+    100% ONNX opset-17, CUDA FP16, and Apple Silicon MPS compatible for any `H, W` multiple of 16.
+    """
+
+    def __init__(self, channels: int) -> None:
+        super().__init__()
+        self.norm = LayerNorm2d(channels)
+        b_ch = max(channels // 4, 32)
+
+        self.local_dilated = MultiScaleDilatedContextBlock(channels, dilations=(1, 2, 4, 8))
+        self.proj_local = nn.Conv2d(channels, b_ch, kernel_size=1, bias=True)
+
+        self.meso_branch = nn.Sequential(
+            nn.Conv2d(channels, b_ch, kernel_size=1, bias=True),
+            nn.Conv2d(b_ch, b_ch, kernel_size=3, padding=1, groups=b_ch, bias=True),
+            nn.GELU(),
+            nn.Conv2d(b_ch, b_ch, kernel_size=3, padding=1, bias=True),
+        )
+        self.macro_branch = nn.Sequential(
+            nn.Conv2d(channels, b_ch, kernel_size=1, bias=True),
+            nn.Conv2d(b_ch, b_ch, kernel_size=3, padding=1, bias=True),
+            nn.GELU(),
+            nn.Conv2d(b_ch, b_ch, kernel_size=3, padding=2, dilation=2, bias=True),
+        )
+        self.global_branch = nn.Conv2d(channels, b_ch, kernel_size=1, bias=True)
+
+        self.fuse = nn.Conv2d(b_ch * 4, channels * 2, kernel_size=1, bias=True)
+        self.sg = SimpleGate()
+        self.sca = SimplifiedChannelAttention(channels)
+        self.out_proj = nn.Conv2d(channels, channels, kernel_size=1, bias=True)
+        self.scale = nn.Parameter(torch.full((1, channels, 1, 1), 0.2))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        xn = self.norm(x)
+        h16, w16 = xn.shape[-2], xn.shape[-1]
+
+        f_loc = self.proj_local(self.local_dilated(xn))
+
+        p2 = F.avg_pool2d(xn, kernel_size=2, stride=2, ceil_mode=True)
+        f_meso = F.interpolate(self.meso_branch(p2), size=(h16, w16), mode="bilinear", align_corners=False)
+
+        p4 = F.avg_pool2d(xn, kernel_size=4, stride=4, ceil_mode=True)
+        f_macro = F.interpolate(self.macro_branch(p4), size=(h16, w16), mode="bilinear", align_corners=False)
+
+        f_glob = self.global_branch(xn.mean(dim=(2, 3), keepdim=True)).expand(-1, -1, h16, w16)
+
+        cat = torch.cat([f_loc, f_meso, f_macro, f_glob], dim=1)
+        y = self.sg(self.fuse(cat))
+        y = self.sca(y)
+        y = self.out_proj(y)
+        return x + y * self.scale
+
+
+class StarXNetV2(nn.Module):
+    """StarNetV2-Inspired Full-Context 6-Channel Physics-Conditioned Star & Ghost-Halo Removal Network.
+
+    Inputs `[B, 4, H, W]`:
+      - `ch 0`: `stretched_img` (`[0, 1]` Auto-STF)
+      - `ch 1`: `macro_bg_lowpass_64px` (`64px` background illumination context)
+      - `ch 2`: `local_shelf_contrast` (normalized high-pass exposing MTF-compressed stars on bright Ha shelves)
+      - `ch 3`: `channel_code` (`R=0.18, G=0.08, B=0.32, Ha=0.25, OIII=0.50, SII=0.75, L/Universal=0.00`)
+
+    Features:
+      - Tile-invariant `LayerNorm2d` + `PixelShuffle(2)` (eliminates StarNet's BatchNorm tile square seams
+        and `4x4 ConvTranspose2d` checkerboard micro-grid!).
+      - Dual `PyramidHaloContextBlock` bottleneck providing full `512x512` tile receptive field to cleanly
+        separate `60-320px` saturated star aureoles, eccentric dielectric filter ghost disks, and `4/6`-vane
+        diffraction spikes without destructive post-processing cookie-cutter masks.
+      - Strictly non-negative stellar + halo flux prediction guaranteeing `0 <= starless <= input`.
+    """
+
+    def __init__(
+        self,
+        in_ch: int = 4,
+        out_ch: int = 1,
+        width: int = 32,
+        enc_blks: Sequence[int] = (2, 3, 4, 5),
+        mid_blks: int = 4,
+        dec_blks: Sequence[int] = (2, 2, 2, 2),
+    ) -> None:
+        super().__init__()
+        self.in_ch = int(in_ch)
+        self.out_ch = int(out_ch)
+        self.width = int(width)
+        self.backbone = _NAFBackbone(
+            in_ch=self.in_ch,
+            width=self.width,
+            enc_blks=enc_blks,
+            mid_blks=mid_blks,
+            dec_blks=dec_blks,
+            dilated_bottleneck=True,
+        )
+        bneck_ch = self.width * (2 ** len(enc_blks))
+        # Augment bottleneck with full-512px pyramid halo context blocks before & after middle NAFBlocks
+        self.backbone.middle_blks = nn.Sequential(
+            PyramidHaloContextBlock(bneck_ch),
+            self.backbone.middle_blks,
+            PyramidHaloContextBlock(bneck_ch),
+        )
+        self.star_head = nn.Conv2d(
+            self.width,
+            self.out_ch * 2,
+            kernel_size=3,
+            padding=1,
+            bias=True,
+        )
+        nn.init.normal_(self.star_head.weight, mean=0.0, std=1e-3)
+        nn.init.zeros_(self.star_head.bias)
+
+    def _raw_delta(self, x: torch.Tensor) -> torch.Tensor:
+        feat = self.backbone.forward_features(x)
+        head = self.star_head(feat)
+        raw_delta, gate = head.chunk(2, dim=1)
+        return raw_delta * (1.0 + torch.tanh(gate))
+
+    def predict_star_layer(self, x: torch.Tensor) -> torch.Tensor:
+        """Predict strictly non-negative stellar + halo flux layer `[B, out_ch, H, W]`."""
+        neg_d = -self._raw_delta(x)
+        clamped = torch.clamp(neg_d, 0.0, 1.0)
+        if self.training:
+            return neg_d + (clamped - neg_d).detach()
+        return clamped
+
+    def set_drop_path_rate(self, max_rate: float) -> None:
+        self.backbone.set_drop_path_rate(max_rate)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        star_layer = self.predict_star_layer(x)
+        return torch.clamp(x[:, 0 : self.out_ch] - star_layer, 0.0, 1.0)

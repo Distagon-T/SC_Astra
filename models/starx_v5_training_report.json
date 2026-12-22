@@ -1,0 +1,111 @@
+{
+  "model": "StarXNetV2 (SC_Astra StarX v5)",
+  "total_steps": 600,
+  "stage1_steps_256": 0,
+  "stage2_steps_384": 600,
+  "elapsed_sec": 311.8,
+  "dataset": {
+    "clean_train_patches": [
+      1340,
+      384,
+      384
+    ],
+    "clean_val_patches": [
+      268,
+      384,
+      384
+    ],
+    "paired_train_tiles": [
+      289,
+      384,
+      384
+    ],
+    "paired_val_tiles": [
+      30,
+      384,
+      384
+    ]
+  },
+  "best_composite_score": 36.1658,
+  "best_metrics": {
+    "step": 300,
+    "stage": 2,
+    "val_6ch_256": {
+      "baseline_psnr_db": 22.471,
+      "psnr_db": 33.756,
+      "gain_db": 11.285,
+      "mae": 0.01709,
+      "star_pos_residual": 0.02308
+    },
+    "val_halo_384": {
+      "baseline_psnr_db": 25.331,
+      "psnr_db": 36.637,
+      "gain_db": 11.305,
+      "mae": 0.00911,
+      "star_pos_residual": 0.02019
+    },
+    "val_real_rc_sxt": {
+      "baseline_psnr_db": 33.383,
+      "psnr_db": 41.381,
+      "gain_db": 7.997,
+      "mae": 0.00393,
+      "star_pos_residual": 0.01748
+    },
+    "composite_score": 36.1658
+  },
+  "onnx_exported": true,
+  "history": [
+    {
+      "step": 300,
+      "stage": 2,
+      "val_6ch_256": {
+        "baseline_psnr_db": 22.471,
+        "psnr_db": 33.756,
+        "gain_db": 11.285,
+        "mae": 0.01709,
+        "star_pos_residual": 0.02308
+      },
+      "val_halo_384": {
+        "baseline_psnr_db": 25.331,
+        "psnr_db": 36.637,
+        "gain_db": 11.305,
+        "mae": 0.00911,
+        "star_pos_residual": 0.02019
+      },
+      "val_real_rc_sxt": {
+        "baseline_psnr_db": 33.383,
+        "psnr_db": 41.381,
+        "gain_db": 7.997,
+        "mae": 0.00393,
+        "star_pos_residual": 0.01748
+      },
+      "composite_score": 36.1658
+    },
+    {
+      "step": 600,
+      "stage": 2,
+      "val_6ch_256": {
+        "baseline_psnr_db": 22.471,
+        "psnr_db": 33.563,
+        "gain_db": 11.092,
+        "mae": 0.01848,
+        "star_pos_residual": 0.02494
+      },
+      "val_halo_384": {
+        "baseline_psnr_db": 25.331,
+        "psnr_db": 36.93,
+        "gain_db": 11.598,
+        "mae": 0.00881,
+        "star_pos_residual": 0.01963
+      },
+      "val_real_rc_sxt": {
+        "baseline_psnr_db": 33.383,
+        "psnr_db": 41.159,
+        "gain_db": 7.776,
+        "mae": 0.00393,
+        "star_pos_residual": 0.01765
+      },
+      "composite_score": 36.1497
+    }
+  ]
+}

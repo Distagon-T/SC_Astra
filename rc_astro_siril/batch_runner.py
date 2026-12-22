@@ -96,12 +96,27 @@ def channel_profile_params(
         use_gpu=use_gpu,
     )
 
-    hii_prot = 0.72 if ch == "OIII" else 0.50
+    sxt_lut: Dict[str, Tuple[float, float, str]] = {
+        "Universal": (0.85, 0.22, "Auto"),
+        "Ha": (0.90, 0.12, "Ha"),
+        "OIII": (1.00, 0.28, "OIII"),
+        "SII": (0.82, 0.20, "SII"),
+        "L": (0.86, 0.28, "L"),
+        "R": (0.80, 0.34, "R"),
+        "G": (0.74, 0.22, "G"),
+        "B": (0.95, 0.24, "B"),
+        "RGB": (0.88, 0.30, "RGB"),
+        "SHO": (0.90, 0.24, "SHO"),
+        "HOO": (0.92, 0.25, "HOO"),
+    }
+    s_halo, hii_prot, s_fov = sxt_lut.get(ch, (0.85, 0.22, "Auto"))
     sxt = StarXParams(
         generate_stars=True,
         unscreen_stars=False,
         large_overlap=True,
         protect_hii_knots=hii_prot,
+        halo_suppression=s_halo,
+        filter_override=s_fov,
         tile_size=tile_size,
         use_gpu=use_gpu,
     )

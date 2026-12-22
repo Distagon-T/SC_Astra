@@ -106,27 +106,101 @@ UNDO_LABEL = "RC StarXTerminator NB"  # <= 70 bytes required by sirilpy
 # ---------------------------------------------------------------------------
 STARX_PRESETS: Dict[str, Dict[str, Any]] = {
     "线性窄带无损去星 (Linear Narrowband + Save Stars)": {
-        "aliases": ("linear", "default", "ha", "sii", "sho", "hoo"),
+        "aliases": ("linear", "default", "universal", "sho", "hoo"),
         "generate_stars": True,
         "unscreen_stars": False,
         "large_overlap": True,
-        "protect_hii_knots": 0.50,
+        "halo_suppression": 0.85,
+        "protect_hii_knots": 0.22,
+        "filter_override": "Auto",
+    },
+    "Ha 656nm 亮星云脊净星+消偏心鬼影 (Ha Bright Curtain & Ghost)": {
+        "aliases": ("ha", "ha_curtain", "horsehead", "pdr"),
+        "generate_stars": True,
+        "unscreen_stars": False,
+        "large_overlap": True,
+        "halo_suppression": 0.90,
+        "protect_hii_knots": 0.12,
+        "filter_override": "Ha",
     },
     "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)": {
         "aliases": ("oiii", "halo", "large_halo"),
         "generate_stars": True,
         "unscreen_stars": False,
         "large_overlap": True,
-        "protect_hii_knots": 0.72,
+        "halo_suppression": 1.00,
+        "protect_hii_knots": 0.28,
+        "filter_override": "OIII",
+    },
+    "SII 672nm 弱信噪底噪基座保护 (SII Tight-Pedestal Safe)": {
+        "aliases": ("sii", "sii_safe", "low_snr"),
+        "generate_stars": True,
+        "unscreen_stars": False,
+        "large_overlap": True,
+        "halo_suppression": 0.82,
+        "protect_hii_knots": 0.20,
+        "filter_override": "SII",
+    },
+    "宽带 R 红通道去红巨星晕+护星系核 (Broadband R Red 640nm)": {
+        "aliases": ("r", "red"),
+        "generate_stars": True,
+        "unscreen_stars": False,
+        "large_overlap": True,
+        "halo_suppression": 0.80,
+        "protect_hii_knots": 0.34,
+        "filter_override": "R",
+    },
+    "宽带 G 绿通道高密银河星场剥离 (Broadband G Green 532nm)": {
+        "aliases": ("g", "green"),
+        "generate_stars": True,
+        "unscreen_stars": False,
+        "large_overlap": True,
+        "halo_suppression": 0.74,
+        "protect_hii_knots": 0.22,
+        "filter_override": "G",
+    },
+    "宽带 B 蓝通道肥星色散晕强剥离 (Broadband B Blue 450nm)": {
+        "aliases": ("b", "blue"),
+        "generate_stars": True,
+        "unscreen_stars": False,
+        "large_overlap": True,
+        "halo_suppression": 0.95,
+        "protect_hii_knots": 0.24,
+        "filter_override": "B",
+    },
+    "宽带 RGB / L 合成图三通道协同去星 (RGB / L Coherent)": {
+        "aliases": ("rgb", "l", "lum", "luminance"),
+        "generate_stars": True,
+        "unscreen_stars": False,
+        "large_overlap": True,
+        "halo_suppression": 0.88,
+        "protect_hii_knots": 0.30,
+        "filter_override": "RGB",
     },
     "已拉伸图像反滤色去星 (Stretched Unscreen Stars)": {
         "aliases": ("stretched", "unscreen", "nonlinear"),
         "generate_stars": True,
         "unscreen_stars": True,
         "large_overlap": True,
-        "protect_hii_knots": 0.50,
+        "halo_suppression": 0.85,
+        "protect_hii_knots": 0.25,
+        "filter_override": "Auto",
     },
 }
+
+# 9-Row StarX Per-Channel Reference Matrix displayed inside Studio UI:
+# (band_key, ch_label, v_halo, v_guard, mode_str, note_txt, preset_title)
+STARX_CHANNEL_REFERENCE_GUIDE = [
+    ("Universal", "通用均衡默认", "0.85", "0.22", "Linear", "单图通用全感受野无痕去星基线", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
+    ("Ha", "Ha (656nm)", "0.90", "0.12", "Linear", "扫净亮星云幕压缩星+消偏心反射盘", "Ha 656nm 亮星云脊净星+消偏心鬼影 (Ha Bright Curtain & Ghost)"),
+    ("OIII", "OIII (501nm)", "1.00", "0.28", "Linear", "强剥双层干涉滤镜大光晕+护行星状壳", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
+    ("SII", "SII (672nm)", "0.82", "0.20", "Linear", "低光子窄基座防黑点+保留激波细丝", "SII 672nm 弱信噪底噪基座保护 (SII Tight-Pedestal Safe)"),
+    ("R", "R 红 (640nm)", "0.80", "0.34", "Linear", "剥离饱和红巨星散射裙+护河外旋臂核", "宽带 R 红通道去红巨星晕+护星系核 (Broadband R Red 640nm)"),
+    ("G", "G 绿 (532nm)", "0.74", "0.22", "Linear", "高密银河微星云团与粘连双星分离", "宽带 G 绿通道高密银河星场剥离 (Broadband G Green 532nm)"),
+    ("B", "B 蓝 (450nm)", "0.95", "0.24", "Linear", "强消大气色散肥星裙与 OB 蓝星瑞利晕", "宽带 B 蓝通道肥星色散晕强剥离 (Broadband B Blue 450nm)"),
+    ("RGB", "RGB / L 合成", "0.88", "0.30", "Linear", "三通道星晕联动消蓝圈+完整保反射云", "宽带 RGB / L 合成图三通道协同去星 (RGB / L Coherent)"),
+    ("SHO", "已拉伸反滤色", "0.85", "0.25", "Unscreen", "适合已做直方图/GHS拉伸图的反滤色拆星", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
+]
 
 CUSTOM_PRESET_LABEL = "自定义参数 (Custom Parameters)"
 
@@ -148,11 +222,25 @@ def resolve_starx_preset(name: str) -> Optional[Tuple[str, Dict[str, Any]]]:
 
 def recommend_starx_preset_for_context(ctx: Any) -> str:
     is_lin = bool(getattr(ctx, "is_linear", True))
+    band = str(getattr(ctx, "channel_band", getattr(ctx, "filter_name", "Broadband"))).upper()
     flt = str(getattr(ctx, "filter_name", "Broadband")).upper()
+    key = band if band not in ("BROADBAND", "UNIVERSAL", "") else flt
     if not is_lin:
         return "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"
-    if flt == "OIII":
+    if key == "HA":
+        return "Ha 656nm 亮星云脊净星+消偏心鬼影 (Ha Bright Curtain & Ghost)"
+    if key == "OIII":
         return "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"
+    if key == "SII":
+        return "SII 672nm 弱信噪底噪基座保护 (SII Tight-Pedestal Safe)"
+    if key == "R":
+        return "宽带 R 红通道去红巨星晕+护星系核 (Broadband R Red 640nm)"
+    if key == "G":
+        return "宽带 G 绿通道高密银河星场剥离 (Broadband G Green 532nm)"
+    if key == "B":
+        return "宽带 B 蓝通道肥星色散晕强剥离 (Broadband B Blue 450nm)"
+    if key in ("RGB", "L"):
+        return "宽带 RGB / L 合成图三通道协同去星 (RGB / L Coherent)"
     return "线性窄带无损去星 (Linear Narrowband + Save Stars)"
 
 
@@ -682,6 +770,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
     )
+    p.add_argument(
+        "--halo-suppression",
+        "--halo_suppression",
+        dest="halo_suppression",
+        type=float,
+        default=None,
+    )
+    p.add_argument(
+        "--filter",
+        "--channel",
+        dest="filter_override",
+        type=str,
+        default=None,
+        help="Channel strategy override: Auto, Ha, OIII, SII, R, G, B, L, RGB, SHO, HOO",
+    )
     p.add_argument("--tile-size", "--tile_size", dest="tile_size", type=int, default=None)
     p.add_argument("--use-gpu", "--use_gpu", dest="use_gpu", action="store_true", default=None)
     p.add_argument("--cpu", "--no-gpu", "--no_gpu", dest="use_gpu", action="store_false")
@@ -709,6 +812,10 @@ def params_from_cli_args(args: argparse.Namespace) -> "StarXParams":
         params.large_overlap = bool(args.large_overlap)
     if args.protect_hii_knots is not None:
         params.protect_hii_knots = float(np.clip(args.protect_hii_knots, 0.0, 1.0))
+    if getattr(args, "halo_suppression", None) is not None:
+        params.halo_suppression = float(np.clip(args.halo_suppression, 0.0, 1.0))
+    if getattr(args, "filter_override", None):
+        params.filter_override = str(args.filter_override).strip()
     if args.tile_size is not None:
         params.tile_size = max(128, int(args.tile_size))
     if args.use_gpu is not None:
@@ -726,6 +833,8 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "unscreen_stars",
         "large_overlap",
         "protect_hii_knots",
+        "halo_suppression",
+        "filter_override",
         "tile_size",
         "use_gpu",
     )
@@ -1071,23 +1180,43 @@ def get_qt_Exports() -> Dict[str, Any]:
             s_lay.addWidget(self.chk_unscreen)
             root.addWidget(star_box)
 
-            # 3. OIII Large Halo & HII Knot Protection
-            hii_box = QGroupBox("🌌 窄带大光晕上下文与电离结节保护 (OIII Halos & HII Knot Protection)")
+            # 3. 6-Channel Wavelength Strategy, Giant Ghost-Halo Envelope & Anisotropic Filament Guard
+            hii_box = QGroupBox("🌌 六通道波长模型、大光晕鬼影消除与细丝保护 (6-Channel Halo & Structure)")
             h_lay = QVBoxLayout(hii_box)
 
+            ch_row = QHBoxLayout()
+            self.lbl_filter_override = QLabel("通道波长策略 / Channel Band:")
+            self.filter_combo = QComboBox()
+            for f_opt in ("Auto", "Universal", "Ha", "OIII", "SII", "R", "G", "B", "L", "RGB", "SHO", "HOO"):
+                self.filter_combo.addItem(f_opt)
+            self.filter_combo.setCurrentText("Auto")
+            ch_row.addWidget(self.lbl_filter_override)
+            ch_row.addWidget(self.filter_combo, 1)
+            h_lay.addLayout(ch_row)
+
             self.chk_large_overlap = QCheckBox(
-                "启用大重叠区块与 64px 宏观背景上下文 (Large Overlap 128px — 完整剥离 OIII 亮星大反射光晕)"
+                "启用 512px 全感受野大重叠与偏心干涉鬼影盘包络剥离 (Large Overlap + Ghost Envelope)"
             )
             self.chk_large_overlap.setChecked(True)
             h_lay.addWidget(self.chk_large_overlap)
 
-            self.row_protect_hii = FloatSliderRow(
-                "电离结节保护 / Protect HII Knots:",
+            self.row_halo_suppression = FloatSliderRow(
+                "大光晕与干涉鬼影消除 (Halo Clean):",
                 0.00,
                 1.00,
-                0.50,
+                0.85,
                 step=0.01,
-                tooltip="防止将窄带发射星云中的致密 HII 电离亮点、赫比格-阿罗天体 (HH) 或河外星系紧凑核区误判为恒星挖除",
+                tooltip="频域解耦剥离饱和亮星散射外晕与窄带偏心干涉反射光盘，100% 保留底层暗空颗粒与细微星云丝",
+            )
+            h_lay.addWidget(self.row_halo_suppression)
+
+            self.row_protect_hii = FloatSliderRow(
+                "细丝与星系旋臂保护 (Filament Guard):",
+                0.00,
+                1.00,
+                0.22,
+                step=0.01,
+                tooltip="基于结构张量各向异性相干度，仅保护拉长电离锋/HH喷流/星系旋臂，绝不把亮星云上的圆星误判保留",
             )
             h_lay.addWidget(self.row_protect_hii)
             root.addWidget(hii_box)
@@ -1113,7 +1242,9 @@ def get_qt_Exports() -> Dict[str, Any]:
             for sig in (
                 self.chk_generate_stars.toggled,
                 self.chk_unscreen.toggled,
+                self.filter_combo.currentTextChanged,
                 self.chk_large_overlap.toggled,
+                self.row_halo_suppression.value_changed,
                 self.row_protect_hii.value_changed,
                 self.chk_use_gpu.toggled,
                 self.tile_combo.currentTextChanged,
@@ -1157,7 +1288,11 @@ def get_qt_Exports() -> Dict[str, Any]:
                 self.chk_generate_stars.setChecked(bool(cfg["generate_stars"]))
                 self.chk_unscreen.setChecked(bool(cfg["unscreen_stars"]))
                 self.chk_large_overlap.setChecked(bool(cfg["large_overlap"]))
+                self.row_halo_suppression.set_value(float(cfg.get("halo_suppression", 0.85)))
                 self.row_protect_hii.set_value(float(cfg["protect_hii_knots"]))
+                fov = str(cfg.get("filter_override", "Auto"))
+                if self.filter_combo.findText(fov) >= 0:
+                    self.filter_combo.setCurrentText(fov)
                 self._sync_star_path_enabled()
             finally:
                 self._applying_preset = False
@@ -1188,6 +1323,8 @@ def get_qt_Exports() -> Dict[str, Any]:
                 unscreen_stars=self.chk_unscreen.isChecked(),
                 large_overlap=self.chk_large_overlap.isChecked(),
                 protect_hii_knots=self.row_protect_hii.value(),
+                halo_suppression=self.row_halo_suppression.value(),
+                filter_override=self.filter_combo.currentText(),
                 tile_size=int(self.tile_combo.currentText()),
                 use_gpu=self.chk_use_gpu.isChecked(),
             )
@@ -1196,7 +1333,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             p = self.get_params()
             mode = "Unscreen" if p.unscreen_stars else "Linear I-N"
             save_tag = "Save Stars ON" if p.generate_stars else "No Star File"
-            return f"{mode} | {save_tag} | HII-Protect {p.protect_hii_knots:.2f}"
+            return f"{mode} | {p.filter_override} | Halo {p.halo_suppression:.2f} | Guard {p.protect_hii_knots:.2f} | {save_tag}"
 
     class StarXWorker(QThread):
         progress = pyqtSignal(str, float)

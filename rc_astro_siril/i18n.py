@@ -117,9 +117,15 @@ PRESET_KEY_TO_EN: Dict[str, str] = {
     "宽带 RGB 合成图 — 反射/暗分子云 (RGB Reflection / IFN)": "Broadband RGB — Reflection Nebula / IFN",
     "仅修正像差/彗差/LRGB彩通消色边 (Correct Only)": "Correct Only — Coma & LRGB Chromatic Align",
     "默认窄带均衡 (Default Narrowband Balanced)": "Default Narrowband Balanced (SHO / HOO)",
-    # StarX Presets (3)
-    "线性窄带无损去星 (Linear Narrowband + Save Stars)": "Linear Flux-Conserving Star Removal + Save Stars",
-    "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)": "OIII Giant Halo Removal + HII Knot Protection",
+    # StarX Presets (9: 6-Channel Ha/OIII/SII/R/G/B + RGB/L + Universal + Stretched)
+    "线性窄带无损去星 (Linear Narrowband + Save Stars)": "Universal Linear Starless + Save Stars",
+    "Ha 656nm 亮星云脊净星+消偏心鬼影 (Ha Bright Curtain & Ghost)": "Ha 656nm — Bright Curtain & Ghost-Halo Clean",
+    "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)": "OIII 501nm — Double Dielectric Halo Clean",
+    "SII 672nm 弱信噪底噪基座保护 (SII Tight-Pedestal Safe)": "SII 672nm — Tight-Pedestal Low-SNR Safe",
+    "宽带 R 红通道去红巨星晕+护星系核 (Broadband R Red 640nm)": "Broadband R 640nm — Red Giant Halo & Galaxy Guard",
+    "宽带 G 绿通道高密银河星场剥离 (Broadband G Green 532nm)": "Broadband G 532nm — Dense Milky Way Star Cloud",
+    "宽带 B 蓝通道肥星色散晕强剥离 (Broadband B Blue 450nm)": "Broadband B 450nm — Chromatic Bloat & OB-Halo Clean",
+    "宽带 RGB / L 合成图三通道协同去星 (RGB / L Coherent)": "Broadband RGB / L — Polychromatic Coherent Starless",
     "已拉伸图像反滤色去星 (Stretched Unscreen Stars)": "Stretched Image Unscreen Star Removal",
     # NoiseX Presets (11)
     "通用均衡默认降噪 (Universal Balanced Denoise)": "Universal Balanced Denoise (Mono & Color Default)",
@@ -188,4 +194,18 @@ NOISEX_CHANNEL_REFERENCE_GUIDE_EN: List[Tuple[str, str, str, str, str, str, str]
     ("RGB", "OSC / IFN RGB", "0.86", "0.26", "0.92", "Eliminate Bayer/Drizzle color blotches", "宽带 RGB / OSC 深度消彩斑 (OSC / IFN Deep Chroma)"),
     ("RGB", "Chroma-Only", "0.00", "0.35", "0.90", "100% raw luma grain, erase color mottle", "宽带 RGB 仅除彩噪保明度颗粒 (RGB Chroma-Only)"),
     ("SHO", "SHO / HOO", "0.85", "0.20", "0.35", "3-ch narrowband palette sky & hue clean", "SHO/HOO 合成图降噪"),
+]
+
+# 9-Row StarX Per-Channel Star Removal Reference Matrix in English:
+# (band_key, ch_label_en, v_halo, v_guard, mode_str, note_en, canonical_preset_key)
+STARX_CHANNEL_REFERENCE_GUIDE_EN: List[Tuple[str, str, str, str, str, str, str]] = [
+    ("Universal", "Universal", "0.85", "0.22", "Linear", "Full-512px seamless starless baseline", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
+    ("Ha", "Ha (656nm)", "0.90", "0.12", "Linear", "Clean bright PDR shelves + eccentric ghosts", "Ha 656nm 亮星云脊净星+消偏心鬼影 (Ha Bright Curtain & Ghost)"),
+    ("OIII", "OIII (501nm)", "1.00", "0.28", "Linear", "Erase double filter halos + guard PN shells", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
+    ("SII", "SII (672nm)", "0.82", "0.20", "Linear", "Tight low-SNR pedestal safe + shock wisps", "SII 672nm 弱信噪底噪基座保护 (SII Tight-Pedestal Safe)"),
+    ("R", "R Red (640nm)", "0.80", "0.34", "Linear", "Strip red-giant wings + guard galaxy HII", "宽带 R 红通道去红巨星晕+护星系核 (Broadband R Red 640nm)"),
+    ("G", "G Green (532nm)", "0.74", "0.22", "Linear", "Dense Milky Way star-cloud separation", "宽带 G 绿通道高密银河星场剥离 (Broadband G Green 532nm)"),
+    ("B", "B Blue (450nm)", "0.95", "0.24", "Linear", "Strip 450nm bloat & Rayleigh OB aureoles", "宽带 B 蓝通道肥星色散晕强剥离 (Broadband B Blue 450nm)"),
+    ("RGB", "RGB / L", "0.88", "0.30", "Linear", "3-ch coherent blue-ring clean + IFN dust", "宽带 RGB / L 合成图三通道协同去星 (RGB / L Coherent)"),
+    ("SHO", "Stretched", "0.85", "0.25", "Unscreen", "Unscreen math for GHS/histogram stretched", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
 ]

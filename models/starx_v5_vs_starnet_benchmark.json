@@ -1,0 +1,70 @@
+{
+  "overall_6ch_120_test": {
+    "open_source_starnet_mean_psnr_db": 29.043,
+    "sc_astra_starx_v5_mean_psnr_db": 36.927,
+    "psnr_advantage_over_starnet_db": 7.884,
+    "open_source_starnet_halo_residual": 0.05279,
+    "sc_astra_starx_v5_halo_residual": 0.01572
+  },
+  "held_out_rc_astro_sxt_test": {
+    "count": 0,
+    "open_source_starnet_psnr_db": 0.0,
+    "sc_astra_starx_v5_psnr_db": 0.0
+  },
+  "per_channel": {
+    "Ha": {
+      "starnet_opensource_psnr_db": 26.332,
+      "sc_astra_starx_v5_psnr_db": 35.686,
+      "psnr_advantage_db": 9.354,
+      "starnet_opensource_mae": 0.03122,
+      "sc_astra_starx_v5_mae": 0.00891,
+      "starnet_star_halo_residual": 0.07077,
+      "starx_v5_star_halo_residual": 0.01478
+    },
+    "OIII": {
+      "starnet_opensource_psnr_db": 30.469,
+      "sc_astra_starx_v5_psnr_db": 36.252,
+      "psnr_advantage_db": 5.783,
+      "starnet_opensource_mae": 0.02135,
+      "sc_astra_starx_v5_mae": 0.00865,
+      "starnet_star_halo_residual": 0.04731,
+      "starx_v5_star_halo_residual": 0.01493
+    },
+    "SII": {
+      "starnet_opensource_psnr_db": 29.488,
+      "sc_astra_starx_v5_psnr_db": 37.134,
+      "psnr_advantage_db": 7.646,
+      "starnet_opensource_mae": 0.01973,
+      "sc_astra_starx_v5_mae": 0.00782,
+      "starnet_star_halo_residual": 0.04888,
+      "starx_v5_star_halo_residual": 0.01867
+    },
+    "R": {
+      "starnet_opensource_psnr_db": 30.802,
+      "sc_astra_starx_v5_psnr_db": 38.216,
+      "psnr_advantage_db": 7.414,
+      "starnet_opensource_mae": 0.01473,
+      "sc_astra_starx_v5_mae": 0.00637,
+      "starnet_star_halo_residual": 0.04656,
+      "starx_v5_star_halo_residual": 0.01516
+    },
+    "G": {
+      "starnet_opensource_psnr_db": 28.612,
+      "sc_astra_starx_v5_psnr_db": 36.926,
+      "psnr_advantage_db": 8.313,
+      "starnet_opensource_mae": 0.02279,
+      "sc_astra_starx_v5_mae": 0.00803,
+      "starnet_star_halo_residual": 0.05001,
+      "starx_v5_star_halo_residual": 0.01469
+    },
+    "B": {
+      "starnet_opensource_psnr_db": 28.555,
+      "sc_astra_starx_v5_psnr_db": 37.346,
+      "psnr_advantage_db": 8.791,
+      "starnet_opensource_mae": 0.0221,
+      "sc_astra_starx_v5_mae": 0.00814,
+      "starnet_star_halo_residual": 0.0532,
+      "starx_v5_star_halo_residual": 0.0161
+    }
+  }
+}

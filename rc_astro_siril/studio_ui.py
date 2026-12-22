@@ -40,6 +40,7 @@ from .batch_runner import (
 from .i18n import (
     CHANNEL_REFERENCE_GUIDE_EN,
     NOISEX_CHANNEL_REFERENCE_GUIDE_EN,
+    STARX_CHANNEL_REFERENCE_GUIDE_EN,
     canonical_preset_key,
     localized_preset_label,
     resolve_initial_language,
@@ -1694,14 +1695,105 @@ def launch_nebula_glass_studio(
             )
             self.stack.addWidget(page)
 
+        def _build_starx_reference_card(self) -> QFrame:
+            """Build interactive 9-row per-channel StarX reference table inside StarX UI."""
+            ref_card = QFrame()
+            ref_card.setObjectName("GlassCard")
+            ref_card.setMaximumWidth(522)
+            rlay = QVBoxLayout(ref_card)
+            rlay.setContentsMargins(10, 8, 10, 8)
+            rlay.setSpacing(5)
+
+            hdr_row = QHBoxLayout()
+            self.lbl_sxt_ref_title = QLabel("✦ 六通道去星与消鬼影参考设定值 (R / G / B / Ha / OIII / SII)")
+            self.lbl_sxt_ref_title.setObjectName("SectionTitle")
+            self.btn_sxt_ref_toggle = QPushButton("收起 ▴")
+            self.btn_sxt_ref_toggle.setFixedWidth(68)
+            self.btn_sxt_ref_toggle.setStyleSheet("padding: 2px 6px; font-size: 11px;")
+            hdr_row.addWidget(self.lbl_sxt_ref_title, 1)
+            hdr_row.addWidget(self.btn_sxt_ref_toggle)
+            rlay.addLayout(hdr_row)
+
+            self._sxt_ref_table_body = QWidget()
+            grid = QGridLayout(self._sxt_ref_table_body)
+            grid.setContentsMargins(0, 2, 0, 0)
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(3)
+
+            col_headers = ["通道 / 类型", "Halo", "Guard", "Mode", "策略要点", "套用"]
+            self._sxt_ref_col_labels: List[QLabel] = []
+            for ci, ch_txt in enumerate(col_headers):
+                hl = QLabel(ch_txt)
+                hl.setObjectName("MetricKey")
+                hl.setStyleSheet("font-weight: 700;")
+                self._sxt_ref_col_labels.append(hl)
+                grid.addWidget(hl, 0, ci)
+
+            self._sxt_ref_row_widgets: List[Tuple[QLabel, QLabel, QPushButton]] = []
+            guide_rows = getattr(mod_sxt, "STARX_CHANNEL_REFERENCE_GUIDE", [])
+            for ri, (band_key, ch_label, v_halo, v_guard, v_mode, note_txt, preset_title) in enumerate(guide_rows, start=1):
+                fg, bg = filter_accent_colors(band_key, theme="obsidian")
+                pill = QLabel(f"● {ch_label}")
+                pill.setStyleSheet(
+                    f"background:{bg}; color:{fg}; border:1px solid {fg}; border-radius:4px; "
+                    f"padding:1px 5px; font-size:10px; font-weight:700;"
+                )
+                h_lbl = QLabel(v_halo)
+                h_lbl.setObjectName("MetricVal")
+                h_lbl.setStyleSheet("font-size:11px;")
+                g_lbl = QLabel(v_guard)
+                g_lbl.setObjectName("MetricVal")
+                g_lbl.setStyleSheet("font-size:11px;")
+                m_lbl = QLabel(v_mode)
+                m_lbl.setObjectName("MetricVal")
+                m_lbl.setStyleSheet("font-size:10px;")
+                nt_lbl = QLabel(note_txt)
+                nt_lbl.setObjectName("StudioSub")
+                nt_lbl.setStyleSheet("font-size:10px;")
+
+                apply_b = QPushButton("载入")
+                apply_b.setFixedWidth(48)
+                apply_b.setCursor(Qt.CursorShape.PointingHandCursor)
+                apply_b.setStyleSheet("padding: 2px 4px; font-size: 10px; font-weight: 700;")
+                apply_b.clicked.connect(
+                    lambda _c=False, pt=preset_title: self._select_combo_preset(self.sxt_panel.preset_combo, pt)
+                )
+                self._sxt_ref_row_widgets.append((pill, nt_lbl, apply_b))
+
+                grid.addWidget(pill, ri, 0)
+                grid.addWidget(h_lbl, ri, 1)
+                grid.addWidget(g_lbl, ri, 2)
+                grid.addWidget(m_lbl, ri, 3)
+                grid.addWidget(nt_lbl, ri, 4)
+                grid.addWidget(apply_b, ri, 5)
+
+            rlay.addWidget(self._sxt_ref_table_body)
+
+            def _toggle_sxt_ref() -> None:
+                vis = not self._sxt_ref_table_body.isVisible()
+                self._sxt_ref_table_body.setVisible(vis)
+                if self._lang == "en":
+                    self.btn_sxt_ref_toggle.setText("Hide ▴" if vis else "Show ▾")
+                else:
+                    self.btn_sxt_ref_toggle.setText("收起 ▴" if vis else "展开 ▾")
+
+            self.btn_sxt_ref_toggle.clicked.connect(_toggle_sxt_ref)
+            return ref_card
+
         def _build_page_starx(self) -> None:
             sxt_qt = mod_sxt.get_qt_Exports()
             self.sxt_panel = sxt_qt["StarXConfigPanel"]()
             self.sxt_chips = PresetChipBar(
                 [
-                    ("线性无损剥星", "Linear Flux I-N", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
-                    ("OIII 大光晕剥离", "OIII Giant Halo", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
-                    ("非线性反滤色", "Stretched Unscreen", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
+                    ("通用无损去星", "Universal Linear", "线性窄带无损去星 (Linear Narrowband + Save Stars)"),
+                    ("Ha 亮脊+消鬼影", "Ha 656nm Curtain", "Ha 656nm 亮星云脊净星+消偏心鬼影 (Ha Bright Curtain & Ghost)"),
+                    ("OIII 双层光晕", "OIII 501nm Halo", "OIII 大光晕强力剥离 (Large Halo + HII Knot Protect)"),
+                    ("SII 弱底噪保护", "SII 672nm Safe", "SII 672nm 弱信噪底噪基座保护 (SII Tight-Pedestal Safe)"),
+                    ("R 红巨星晕", "R 640nm Red", "宽带 R 红通道去红巨星晕+护星系核 (Broadband R Red 640nm)"),
+                    ("G 高密银河星场", "G 532nm Dense", "宽带 G 绿通道高密银河星场剥离 (Broadband G Green 532nm)"),
+                    ("B 蓝通道消色散", "B 450nm Bloat", "宽带 B 蓝通道肥星色散晕强剥离 (Broadband B Blue 450nm)"),
+                    ("RGB / L 协同", "RGB / L Coherent", "宽带 RGB / L 合成图三通道协同去星 (RGB / L Coherent)"),
+                    ("已拉伸反滤色", "Stretched Unscreen", "已拉伸图像反滤色去星 (Stretched Unscreen Stars)"),
                 ],
                 cols=3,
             )
@@ -1711,11 +1803,13 @@ def launch_nebula_glass_studio(
             self.sxt_panel.params_changed.connect(self._update_pipeline_cards)
             self.sxt_chips.sync_active_key(self.sxt_panel.preset_combo.currentText())
 
+            sxt_ref_card = self._build_starx_reference_card()
             page = self._wrap_glass_page(
-                "★ StarXTerminator v4 — 欧空局 Gaia 监督无损去星与星芒剥离",
-                "多尺度空洞卷积大感受野剥离亮星晕与十字星芒，94.7% 完整保留紧凑星系核与 HII 电离亮结。",
+                "★ StarXTerminator v5 — StarNetV2 全感受野 + 六通道去星与偏心鬼影剥离",
+                "512px 全感受野金字塔 + 8 层感知判别特征匹配：彻底扫净马头星云亮幕压缩星与 300px 偏心干涉鬼影盘，零黑圆坑且完整保留星系核与尘埃。",
                 self.sxt_chips,
                 self.sxt_panel,
+                extra_card=sxt_ref_card,
             )
             self.stack.addWidget(page)
 
@@ -2339,13 +2433,13 @@ def launch_nebula_glass_studio(
                 (
                     tr(
                         lg,
-                        "★ StarXTerminator v4 — 欧空局 Gaia 监督无损去星与星芒剥离",
-                        "★ StarXTerminator v4 — Gaia-Supervised Flux-Conserving Star Removal",
+                        "★ StarXTerminator v5 — StarNetV2 全感受野 + 六通道去星与偏心鬼影剥离",
+                        "★ StarXTerminator v5 — Full-Context 6-Channel Star & Ghost-Halo Removal",
                     ),
                     tr(
                         lg,
-                        "多尺度空洞卷积大感受野剥离亮星晕与十字星芒，94.7% 完整保留紧凑星系核与 HII 电离亮结。",
-                        "Multi-scale dilated receptive field removes bloated halos & diffraction spikes while retaining 94.7% of compact galaxy cores and HII emission knots.",
+                        "512px 全感受野金字塔 + 8 层感知判别特征匹配：彻底扫净亮星云脊压缩星与 300px 偏心干涉鬼影盘，零黑圆坑且完整保留星系核与尘埃。",
+                        "512px pyramid context + 8-scale perceptual feature matching: erases bright-shelf stars & 300px eccentric filter ghost disks with zero craters.",
                     ),
                 ),
                 (
@@ -2438,12 +2532,40 @@ def launch_nebula_glass_studio(
             )
             self.bxt_panel.chk_use_gpu.setText(gpu_lbl)
 
-            # Inner Sub-Panel 2: StarXConfigPanel
+            # Inner Sub-Panel 2: StarXConfigPanel & 9-Row StarX 6-Channel Reference Card
+            self.lbl_sxt_ref_title.setText(
+                tr(
+                    lg,
+                    "✦ 六通道去星与消鬼影参考设定值 (R / G / B / Ha / OIII / SII)",
+                    "✦ 6-Channel Star & Ghost-Halo Reference (R / G / B / Ha / OIII / SII)",
+                )
+            )
+            vis_sxt_ref = not self._sxt_ref_table_body.isHidden()
+            self.btn_sxt_ref_toggle.setText(
+                ("Hide ▴" if vis_sxt_ref else "Show ▾") if lg == "en" else ("收起 ▴" if vis_sxt_ref else "展开 ▾")
+            )
+            sxt_ref_cols = (
+                ["Channel", "Halo", "Guard", "Mode", "Recommended Strategy", "Preset"]
+                if lg == "en"
+                else ["通道 / 类型", "Halo", "Guard", "Mode", "策略要点", "套用"]
+            )
+            for cl, ctxt in zip(self._sxt_ref_col_labels, sxt_ref_cols):
+                cl.setText(ctxt)
+            sxt_rows_src = (
+                STARX_CHANNEL_REFERENCE_GUIDE_EN
+                if lg == "en"
+                else getattr(mod_sxt, "STARX_CHANNEL_REFERENCE_GUIDE", [])
+            )
+            for (pill, nt_lbl, apply_b), row_t in zip(self._sxt_ref_row_widgets, sxt_rows_src):
+                pill.setText(f"● {row_t[1]}")
+                nt_lbl.setText(row_t[5])
+                apply_b.setText("Load" if lg == "en" else "载入")
+
             sxt_gbs = self.sxt_panel.findChildren(QGroupBox)
             if len(sxt_gbs) >= 4:
-                sxt_gbs[0].setTitle(tr(lg, "✦ 无损星点剥离预设", "✦ Star Removal Presets"))
+                sxt_gbs[0].setTitle(tr(lg, "✦ 六通道无损去星预设", "✦ 6-Channel Star Removal Presets"))
                 sxt_gbs[1].setTitle(tr(lg, "✦ 星点层无损导出与通量分解方程", "✦ Star Layer Export & Flux Conservation"))
-                sxt_gbs[2].setTitle(tr(lg, "✦ 大光晕上下文与电离结节保护", "✦ Giant Halo Context & HII Knot Protection"))
+                sxt_gbs[2].setTitle(tr(lg, "✦ 波长策略、偏心鬼影消除与细丝保护", "✦ Channel Band, Ghost-Halo Clean & Filament Guard"))
                 sxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling & Hardware Engine"))
                 sp_lbls = sxt_gbs[0].findChildren(QLabel)
                 if sp_lbls:
@@ -2451,7 +2573,9 @@ def launch_nebula_glass_studio(
                 st_lbls = sxt_gbs[1].findChildren(QLabel)
                 if st_lbls:
                     st_lbls[0].setText(tr(lg, "星点保存路径:", "Star Layer Path:"))
-            self.sxt_panel.auto_preset_btn.setText(tr(lg, "✨ 按状态推荐", "✨ Auto-Match"))
+            if hasattr(self.sxt_panel, "lbl_filter_override"):
+                self.sxt_panel.lbl_filter_override.setText(tr(lg, "通道波长策略:", "Channel Band:"))
+            self.sxt_panel.auto_preset_btn.setText(tr(lg, "✨ 按通道推荐", "✨ Auto-Match"))
             self.sxt_panel.chk_generate_stars.setText(
                 tr(
                     lg,
@@ -2475,11 +2599,17 @@ def launch_nebula_glass_studio(
             self.sxt_panel.chk_large_overlap.setText(
                 tr(
                     lg,
-                    "大重叠 128px + 64px 宏观背景上下文 (完整剥离 OIII 大光晕)",
-                    "Large Overlap 128px + 64px Macro Context (Clean Giant OIII Halos)",
+                    "512px 全感受野大重叠 + 偏心干涉鬼影盘包络消除 (零黑圆坑无接缝)",
+                    "512px Full-Context Overlap + Eccentric Filter Ghost-Halo Envelope Clean",
                 )
             )
-            self.sxt_panel.row_protect_hii.label.setText(tr(lg, "电离结节保护 (HII Knots):", "Protect HII Knots & Cores:"))
+            if hasattr(self.sxt_panel, "row_halo_suppression"):
+                self.sxt_panel.row_halo_suppression.label.setText(
+                    tr(lg, "大光晕与干涉鬼影消除 (Halo Clean):", "Halo & Filter-Ghost Clean:")
+                )
+            self.sxt_panel.row_protect_hii.label.setText(
+                tr(lg, "细丝与星系旋臂保护 (Filament Guard):", "Anisotropic Filament / Galaxy Guard:")
+            )
             self.sxt_panel.chk_use_gpu.setText(gpu_lbl)
 
             # Inner Sub-Panel 3: NoiseXConfigPanel & 10-Row NoiseX Reference Card
