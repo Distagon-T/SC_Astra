@@ -40,6 +40,8 @@
 | 🌌 深空黑曜石主题（一键全流程 `BXT→SXT→NXT` 拉帘对比） | 🔴 暗夜红光护眼主题（`BlurX` 空间可变 PSF 反卷积预览） |
 | :---: | :---: |
 | ![SC_Astra Obsidian UI](docs/images/nebula_glass_ui_obsidian.png) | ![SC_Astra Night-Vision Red UI](docs/images/nebula_glass_ui_night_red.png) |
+| **✦ 全通道（窄带 + L/R/G/B/RGB）参考设定速查与一键载入** | **▤ 按文件后缀智能路由（通用兜底）批量处理工作台** |
+| ![SC_Astra Channel Reference UI](docs/images/nebula_glass_ui_blurx_ref_obsidian.png) | ![SC_Astra Suffix Batch UI](docs/images/nebula_glass_ui_batch_tab.png) |
 
 ---
 
@@ -57,7 +59,8 @@ SC_Astra/
 │   ├── psf_estimator.py            # 3×3 全场空间可变椭圆 Moffat PSF + 彗差 + OIII 滤镜光晕拟合器
 │   ├── architectures.py            # BlurXNet (13.44M) / NoiseXNet (20.95M) / StarXNet (21.33M) 纯 PyTorch NAFNet 实现
 │   ├── processors.py               # CUDA FP16 / Apple M1–M4 Metal MPS / CoreML GPU+ANE 跨平台推理与缓存引擎
-│   └── studio_ui.py                # NebulaGlass AI Studio v4 PyQt6 交互式工作台（拉帘对比 + 3× 放大镜 + MTF 直方图）
+│   ├── batch_runner.py             # 按文件尾部后缀 (*_Ha/*_OIII/*_L/*_R/*_G/*_B) 智能路由 + 通用均衡兜底批量引擎
+│   └── studio_ui.py                # NebulaGlass AI Studio v4 PyQt6 交互式工作台（5 标签页 + 拉帘对比 + 3× 放大镜）
 ├── siril_plugins/                  # 直接挂载到 Siril 1.4 [脚本] 菜单的 4 个生产级插件
 │   ├── RC_Astro_Narrowband_Suite.py  # 四合一旗舰工作台 + 一键黄金流水线 (BXT -> SXT -> NXT)
 │   ├── RC_BlurXTerminator.py       # 独立反卷积插件 + CLI / pyscript 入口
