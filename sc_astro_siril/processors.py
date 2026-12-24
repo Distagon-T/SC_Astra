@@ -64,7 +64,7 @@ from .sensor_physics import (
     normalize_filter_name,
 )
 
-logger = logging.getLogger("rc_astro_siril")
+logger = logging.getLogger("sc_astro_siril")
 
 _MODEL_CACHE: Dict[Tuple[Any, ...], Any] = {}
 _LOG2_12 = float(np.log2(12.0))
@@ -74,7 +74,7 @@ _MPS_FP16_AUTOCAST_OK: Optional[bool] = None
 
 def get_models_dir() -> Path:
     """Return cross-platform directory holding trained `.pt` / `.onnx` weights."""
-    env_dir = os.environ.get("RC_ASTRO_MODELS_DIR")
+    env_dir = os.environ.get("SC_ASTRO_MODELS_DIR") or os.environ.get("RC_ASTRO_MODELS_DIR")
     if env_dir:
         return Path(env_dir).expanduser().resolve()
     pkg_models = Path(__file__).resolve().parent.parent / "models"
@@ -269,6 +269,7 @@ class NoiseXParams:
     overlap: int = 96
     use_gpu: bool = True
     adaptive: bool = False             # Siril opts into FieldNet for linear data
+    narrowband_model: bool = True      # Dedicated linear mono Ha, SII and OIII denoiser
 
 
 @dataclass
@@ -391,6 +392,9 @@ def _restore_image_format(
 
 
 def _build_torch_architecture(model_key: str) -> Any:
+    if model_key == "narrowband":
+        from .narrowband_net import NarrowbandNet
+        return NarrowbandNet()
     if model_key == "field_joint":
         from .field_rgb import FieldNet
         return FieldNet(outputs=4)
@@ -431,6 +435,19 @@ def _extract_state_dict(ckpt: Any) -> dict:
     return cleaned
 
 
+def _release_mps_cache(torch_mod: Any = None) -> None:
+    """Reclaim Apple Silicon Metal Unified Memory buffers after tiled full-frame inference."""
+    tm = _try_import_torch() if torch_mod is None else torch_mod
+    if tm is None or not _is_torch_mps_available(tm):
+        return
+    try:
+        mps_mod = getattr(tm, "mps", None)
+        if mps_mod is not None and hasattr(mps_mod, "empty_cache"):
+            mps_mod.empty_cache()
+    except Exception:
+        pass
+
+
 def _get_neural_runner(
     model_key: str,
     stem_name: str,
@@ -438,7 +455,8 @@ def _get_neural_runner(
     fallback_fn: Callable[[np.ndarray], np.ndarray],
 ) -> Tuple[Callable[[np.ndarray], np.ndarray], dict]:
     """Resolve cached PyTorch `.pt`, ONNX `.onnx`, or analytical fallback runner."""
-    models_dir = Path(__file__).parent / "weights" if model_key == "field_joint" else get_models_dir()
+    bundled = model_key in ("field_joint", "narrowband")
+    models_dir = Path(__file__).parent / "weights" if bundled else get_models_dir()
     pt_path = models_dir / f"{stem_name}.pt"
     onnx_path = models_dir / f"{stem_name}.onnx"
     dev_info = get_device_info(use_gpu=use_gpu)
@@ -451,7 +469,9 @@ def _get_neural_runner(
             use_fp16 = True
         elif use_gpu and _is_torch_mps_available(torch):
             target_dev = "mps"
-            use_fp16 = _check_mps_fp16_autocast(torch)
+            # Linear sky-unit models (FieldNet & NarrowbandNet) run in exact Metal FP32
+            # on Apple Silicon so faint OIII/SII sky flatness has zero FP16 quantization drift.
+            use_fp16 = False if bundled else _check_mps_fp16_autocast(torch)
         else:
             target_dev = "cpu"
             use_fp16 = False
@@ -461,7 +481,7 @@ def _get_neural_runner(
         if cache_key not in _MODEL_CACHE:
             try:
                 # Always load onto CPU Unified Memory first, then transfer cleanly to cuda/mps/cpu
-                ckpt = torch.load(str(pt_path), map_location="cpu", weights_only=model_key == "field_joint")
+                ckpt = torch.load(str(pt_path), map_location="cpu", weights_only=bundled)
                 if isinstance(ckpt, torch.nn.Module):
                     net = ckpt.to(target_dev)
                 else:
@@ -477,27 +497,46 @@ def _get_neural_runner(
             logger.info("Loaded trained PyTorch weights: %s on %s (fp16=%s)", pt_path.name, target_dev, use_fp16)
 
         net = _MODEL_CACHE[cache_key]
+        active_dev = [target_dev]
 
         def _torch_infer(batch_nchw: np.ndarray) -> np.ndarray:
+            arr = np.ascontiguousarray(batch_nchw, dtype=np.float32)
             with torch.inference_mode():
-                xt = torch.from_numpy(np.ascontiguousarray(batch_nchw, dtype=np.float32)).to(
-                    target_dev, non_blocking=(target_dev == "cuda")
-                )
-                if use_fp16 and target_dev in ("cuda", "mps"):
-                    try:
-                        with torch.amp.autocast(device_type=target_dev, dtype=torch.float16):
+                dev_now = active_dev[0]
+                try:
+                    xt = torch.from_numpy(arr).to(dev_now, non_blocking=(dev_now == "cuda"))
+                    if use_fp16 and dev_now in ("cuda", "mps"):
+                        try:
+                            with torch.amp.autocast(device_type=dev_now, dtype=torch.float16):
+                                yt = net(xt)
+                        except Exception:
                             yt = net(xt)
-                    except Exception:
+                    else:
                         yt = net(xt)
-                else:
-                    yt = net(xt)
-                return yt.float().cpu().numpy()
+                    if dev_now == "mps" and not bool(torch.isfinite(yt).all()):
+                        raise RuntimeError("Non-finite output on Apple Metal MPS")
+                    return yt.float().cpu().numpy()
+                except Exception as exc:
+                    if dev_now == "mps":
+                        logger.warning(
+                            "Apple Metal MPS fallback to CPU for %s (%s); preserving full FP32 accuracy.",
+                            stem_name,
+                            exc,
+                        )
+                        net.to("cpu")
+                        active_dev[0] = "cpu"
+                        _release_mps_cache(torch)
+                        return net(torch.from_numpy(arr)).float().cpu().numpy()
+                    raise
 
+        eff_dev_info = dict(dev_info)
+        if target_dev == "mps":
+            eff_dev_info["fp16"] = bool(use_fp16)
         meta = {
             "backend": "torch",
             "weights_loaded": True,
             "weights_path": str(pt_path),
-            "device": dev_info,
+            "device": eff_dev_info,
         }
         return _torch_infer, meta
 
@@ -511,7 +550,7 @@ def _get_neural_runner(
             provider_tag = "CUDAExecutionProvider"
         elif use_gpu and "CoreMLExecutionProvider" in avail:
             providers = [
-                ("CoreMLExecutionProvider", {"MLComputeUnits": "ALL"}),
+                ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}),
                 "CPUExecutionProvider",
             ]
             provider_tag = "CoreMLExecutionProvider"
@@ -523,12 +562,27 @@ def _get_neural_runner(
 
         cache_key = ("onnx", model_key, str(onnx_path), mtime, provider_tag)
         if cache_key not in _MODEL_CACHE:
-            try:
-                sess = ort.InferenceSession(str(onnx_path), providers=providers)
-            except Exception:
-                # Fallback in case older ORT rejects CoreML options dict
-                plain_prov = [p[0] if isinstance(p, tuple) else p for p in providers]
-                sess = ort.InferenceSession(str(onnx_path), providers=plain_prov)
+            sess = None
+            candidates = [providers]
+            if provider_tag == "CoreMLExecutionProvider":
+                candidates.extend(
+                    [
+                        [("CoreMLExecutionProvider", {"MLComputeUnits": "ALL"}), "CPUExecutionProvider"],
+                        ["CoreMLExecutionProvider", "CPUExecutionProvider"],
+                        ["CPUExecutionProvider"],
+                    ]
+                )
+            else:
+                candidates.append([p[0] if isinstance(p, tuple) else p for p in providers])
+            last_exc: Optional[Exception] = None
+            for cand_prov in candidates:
+                try:
+                    sess = ort.InferenceSession(str(onnx_path), providers=cand_prov)
+                    break
+                except Exception as exc:
+                    last_exc = exc
+            if sess is None:
+                raise RuntimeError(f"Failed to create ONNX Runtime session for {onnx_path}: {last_exc}")
             _MODEL_CACHE[cache_key] = sess
             logger.info("Loaded trained ONNX weights: %s (%s)", onnx_path.name, provider_tag)
 
@@ -537,12 +591,34 @@ def _get_neural_runner(
         in_name = in_meta.name
         static_b1 = isinstance(in_meta.shape[0], int) and in_meta.shape[0] == 1
 
+        def _run_sess(s_obj: Any, x_arr: np.ndarray) -> np.ndarray:
+            if static_b1 and x_arr.shape[0] > 1:
+                outs = [s_obj.run(None, {in_name: x_arr[i : i + 1]})[0] for i in range(x_arr.shape[0])]
+                return np.concatenate(outs, axis=0).astype(np.float32)
+            return np.asarray(s_obj.run(None, {in_name: x_arr})[0], dtype=np.float32)
+
         def _onnx_infer(batch_nchw: np.ndarray) -> np.ndarray:
             x_arr = np.ascontiguousarray(batch_nchw, dtype=np.float32)
-            if static_b1 and x_arr.shape[0] > 1:
-                outs = [sess.run(None, {in_name: x_arr[i : i + 1]})[0] for i in range(x_arr.shape[0])]
-                return np.concatenate(outs, axis=0).astype(np.float32)
-            return np.asarray(sess.run(None, {in_name: x_arr})[0], dtype=np.float32)
+            try:
+                out_arr = _run_sess(sess, x_arr)
+                if provider_tag == "CoreMLExecutionProvider" and not np.isfinite(out_arr).all():
+                    raise RuntimeError("Non-finite output on CoreML ExecutionProvider")
+                return out_arr
+            except Exception as exc:
+                if provider_tag != "CPUExecutionProvider":
+                    cpu_key = ("onnx", model_key, str(onnx_path), mtime, "CPUExecutionProvider")
+                    if cpu_key not in _MODEL_CACHE:
+                        logger.warning(
+                            "ONNX %s fallback to CPUExecutionProvider for %s (%s)",
+                            provider_tag,
+                            stem_name,
+                            exc,
+                        )
+                        _MODEL_CACHE[cpu_key] = ort.InferenceSession(
+                            str(onnx_path), providers=["CPUExecutionProvider"]
+                        )
+                    return _run_sess(_MODEL_CACHE[cpu_key], x_arr)
+                raise
 
         meta = {
             "backend": "onnx",
@@ -2240,14 +2316,20 @@ def _run_field(image, sp, fits_ctx, progress_cb, cancel_cb, field_stats):
         raise ValueError("FieldNet expects finite mono or RGB data")
     if fits_ctx is None:
         fits_ctx = analyze_fits_context(raw[0] if fmt[0] else raw)
-    band = sp.filter_override
-    if band.lower() in ("auto", "universal"):
+    band = str(sp.filter_override or "Auto").strip()
+    force_nb = band.lower() == "narrowband"
+    if force_nb or band.lower() in ("auto", "universal"):
         band = fits_ctx.filter_name
     stats = (measure_field(image) if field_stats is None else field_stats)/scale
-    infer, meta = _get_neural_runner("field_joint", "field_joint", sp.use_gpu, _analytical_noisex_batch)
-    if not meta["weights_loaded"]:
-        raise RuntimeError("FieldNet requires the bundled field_joint weights and PyTorch or ONNX Runtime.")
     is_noise = isinstance(sp, NoiseXParams)
+    nb = (is_noise and sp.narrowband_model and len(raw) == 1
+          and (force_nb or normalize_filter_name(band) in ("Ha", "SII", "OIII")))
+    model = "narrowband" if nb else "field_joint"
+    infer, meta = _get_neural_runner(model, model, sp.use_gpu, _analytical_noisex_batch)
+    if not meta["weights_loaded"]:
+        raise RuntimeError(f"FieldNet requires the bundled {model} weights and PyTorch or ONNX Runtime.")
+    if nb:
+        report("NoiseX • NarrowbandNet", .01)
     if is_noise and sp.hot_pixel_rts_clean and sp.denoise > 0:
         for c in range(len(raw)):
             # The RTS detector partitions eight arrays of neighbours. Bound
@@ -2259,15 +2341,18 @@ def _run_field(image, sp, fits_ctx, progress_cb, cancel_cb, field_stats):
                 clean = clean_rts_warm_pixels(src[y0:y+576], threshold_sigma=6.5)
                 raw[c, y:y+512] = clean[y-y0:y-y0+512]
     if is_noise:
-        from .field_denoise import denoise
-        den = denoise(raw, stats, sp, infer, report, check)
-        stars, count, overlap = None, 0, max(80, min(192, int(sp.overlap)//16*16))
+        from .field_denoise import denoise, context_pad
+        overlap = context_pad(sp, nb)
+        den = denoise(raw, stats, sp, infer, report, check, narrowband=nb)
+        stars, count = None, 0
     else:
         den = raw
         stars, count = separate(raw, stats, sp, infer, report, check)
         overlap = 128 if sp.large_overlap else 80
+    _release_mps_cache()
     report("FieldNet • ready", .98)
-    info = dict(meta, tool="NoiseXTerminator" if is_noise else "StarXTerminator", model_version="FieldNet",
+    info = dict(meta, tool="NoiseXTerminator" if is_noise else "StarXTerminator",
+                model_version="NarrowbandNet" if nb else "FieldNet",
                 fits_context=fits_ctx, channel_filters=_channel_filter_codes(band, len(raw)),
                 sigma_before=stats[:, 1].tolist(), shot_slopes=stats[:, 2].tolist(),
                 halo_profiles=count, overlap=overlap,

@@ -2,16 +2,16 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RC BlurXTerminator — Narrowband PSF-Aware AI Deconvolution for Siril 1.4.6
+SC BlurXTerminator — Narrowband PSF-Aware AI Deconvolution for Siril 1.4.6
 ==========================================================================
 Optimized for ZWO ASI294MM Pro (Sony IMX492) & Narrowband (Ha / OIII / SII / SHO / HOO).
 
 Execution Modes:
-  1. Siril 1.4.6 Interactive PyQt6 GUI (Scripts Menu -> RC_BlurXTerminator)
+  1. Siril 1.4.6 Interactive PyQt6 GUI (Scripts Menu -> SC_Astro_Studio)
   2. Siril 1.4.6 Headless / pyscript CLI:
-       pyscript RC_BlurXTerminator.py --apply --sharpen-stars 0.32 --sharpen-nonstellar 0.85
+       pyscript SC_Astro_Studio.py --tool blurx --apply --sharpen-stars 0.32 --sharpen-nonstellar 0.85
   3. Standalone FITS Batch CLI (when MY_PIPE is not set or --input/--output given):
-       python RC_BlurXTerminator.py --input in.fit --output out.fit --preset ha
+       python SC_Astro_Studio.py --tool blurx --input in.fit --output out.fit --preset ha
 """
 
 from __future__ import annotations
@@ -29,10 +29,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 # 1. CRITICAL ENVIRONMENT & DISK BOOTSTRAP (Zero C: drive downloads/temp!)
 # ---------------------------------------------------------------------------
 sys.dont_write_bytecode = True
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 _THIS_FILE = Path(__file__).resolve()
 _PLUGINS_DIR = _THIS_FILE.parent
-_REPO_ROOT = _PLUGINS_DIR.parent
+_REPO_ROOT = _PLUGINS_DIR.parent.parent
 _ADDON_ROOT = (
     Path(r"E:\myAstraAddon")
     if (sys.platform == "win32" and Path(r"E:\myAstraAddon").exists())
@@ -83,8 +85,8 @@ except Exception:
     s = None  # type: ignore
 
 try:
-    from rc_astro_siril.sensor_physics import FITSContext, analyze_fits_context
-    from rc_astro_siril.processors import (
+    from sc_astro_siril.sensor_physics import FITSContext, analyze_fits_context
+    from sc_astro_siril.processors import (
         BlurXParams,
         get_device_info,
         get_models_dir,
@@ -101,7 +103,7 @@ except Exception as _exc:
     _RC_IMPORT_ERROR = _exc
 
 VERSION = "1.0.0"
-UNDO_LABEL = "RC BlurXTerminator NB"  # <= 70 bytes required by sirilpy
+UNDO_LABEL = "SC BlurXTerminator NB"  # <= 70 bytes required by sirilpy
 
 # ---------------------------------------------------------------------------
 # Narrowband (Ha/OIII/SII) & Broadband (L/R/G/B/RGB) Presets for ZWO ASI294MM Pro
@@ -262,7 +264,7 @@ CUSTOM_PRESET_LABEL = "自定义参数 (Custom Parameters)"
 def _require_rc_backend() -> None:
     if _RC_IMPORT_ERROR is not None or BlurXParams is None or run_blurx is None:
         raise RuntimeError(
-            f"无法加载 rc_astro_siril 核心包 (Failed to import rc_astro_siril): {_RC_IMPORT_ERROR}"
+            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_RC_IMPORT_ERROR}"
         )
 
 
@@ -812,7 +814,7 @@ def resolve_siril_roi_coords(
             try:
                 siril.set_siril_selection(rx, ry, rw, rh)
                 siril.log(
-                    f"[RC Preview] 未检测到选区，已自动创建中心预览框 ({rx}, {ry}, {rw}×{rh})",
+                    f"[SC Preview] 未检测到选区，已自动创建中心预览框 ({rx}, {ry}, {rw}×{rh})",
                     s.LogColor.BLUE,
                 )
             except Exception:
@@ -928,8 +930,8 @@ def save_fits_file(
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="RC_BlurXTerminator.py",
-        description="RC BlurXTerminator — Narrowband PSF-Aware AI Deconvolution for Siril 1.4.6",
+        prog="SC_Astro_Studio.py --tool blurx",
+        description="SC BlurXTerminator — Narrowband PSF-Aware AI Deconvolution for Siril 1.4.6",
     )
     p.add_argument("--input", "-i", type=str, default=None, help="Standalone input FITS path")
     p.add_argument("--output", "-o", type=str, default=None, help="Standalone output FITS path")
@@ -1075,7 +1077,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
     params = params_from_cli_args(args)
 
     print(
-        f"[RC BlurXTerminator] Input: {args.input} ({pixels.shape}, {pixels.dtype}) | "
+        f"[SC BlurXTerminator] Input: {args.input} ({pixels.shape}, {pixels.dtype}) | "
         f"Sensor: {ctx.camera} | Filter: {ctx.filter_name} | Linear: {ctx.is_linear}"
     )
 
@@ -1090,13 +1092,13 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
 
     out_arr = np.transpose(result, (1, 2, 0)) if meta.get("transposed_hwc") else result
     note = (
-        f"RC BlurXTerminator NB v{VERSION}: stars={params.sharpen_stars:.2f}, "
+        f"SC BlurXTerminator NB v{VERSION}: stars={params.sharpen_stars:.2f}, "
         f"nonstellar={params.sharpen_nonstellar:.2f}, halos={params.adjust_halos:+.2f}"
     )
     save_fits_file(args.output, out_arr, header=header, history_note=note)
     dt = time.perf_counter() - t0
     fwhm_info = info.get("median_fwhm", params.manual_psf_fwhm) if isinstance(info, dict) else params.manual_psf_fwhm
-    print(f"[RC BlurXTerminator] Saved -> {args.output} ({dt:.2f}s, PSF FWHM ~ {fwhm_info:.2f}px)")
+    print(f"[SC BlurXTerminator] Saved -> {args.output} ({dt:.2f}s, PSF FWHM ~ {fwhm_info:.2f}px)")
     return 0
 
 
@@ -1104,7 +1106,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
     _require_rc_backend()
     if not siril.is_image_loaded():
         siril.log(
-            "[RC BlurXTerminator] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
+            "[SC BlurXTerminator] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
             s.LogColor.RED,
         )
         return 1
@@ -1123,7 +1125,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
             siril_stars = None
 
     siril.log(
-        f"[RC BlurXTerminator] 开始处理 | {ctx.camera} | {ctx.filter_name} | "
+        f"[SC BlurXTerminator] 开始处理 | {ctx.camera} | {ctx.filter_name} | "
         f"stars={params.sharpen_stars:.2f}, nonstellar={params.sharpen_nonstellar:.2f}",
         s.LogColor.BLUE,
     )
@@ -1149,7 +1151,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
         fwhm_val = info.get("median_fwhm", 0.0) if isinstance(info, dict) else 0.0
         extra = f" | PSF FWHM {fwhm_val:.2f}px" if fwhm_val else ""
         siril.log(
-            f"[RC BlurXTerminator] 反卷积完成 ({dt:.2f}s{extra})! 支持 Ctrl+Z 撤销。",
+            f"[SC BlurXTerminator] 反卷积完成 ({dt:.2f}s{extra})! 支持 Ctrl+Z 撤销。",
             s.LogColor.GREEN,
         )
         return 0
@@ -1471,7 +1473,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 sig.connect(self._mark_custom_and_emit)
 
         def _on_preset_selected(self, text: str) -> None:
-            from rc_astro_siril.i18n import canonical_preset_key
+            from sc_astro_siril.i18n import canonical_preset_key
 
             canon = canonical_preset_key(text)
             if self._applying_preset or canon == CUSTOM_PRESET_LABEL:
@@ -1510,7 +1512,7 @@ def get_qt_Exports() -> Dict[str, Any]:
 
         def _mark_custom_and_emit(self, *_: Any) -> None:
             if not self._applying_preset:
-                from rc_astro_siril.i18n import localized_preset_label
+                from sc_astro_siril.i18n import localized_preset_label
 
                 with QSignalBlocker(self.preset_combo):
                     en_lbl = localized_preset_label(CUSTOM_PRESET_LABEL, "en")
@@ -1519,7 +1521,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 self.params_changed.emit()
 
         def apply_recommended_for_context(self, ctx: Any) -> str:
-            from rc_astro_siril.i18n import localized_preset_label
+            from sc_astro_siril.i18n import localized_preset_label
 
             title = recommend_blurx_preset_for_context(ctx)
             disp = title if self.preset_combo.findText(title) >= 0 else localized_preset_label(title, "en")
@@ -1607,7 +1609,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                     self.failed.emit(str(exc), traceback.format_exc())
 
     class BlurXMainWindow(QMainWindow):
-        """Standalone Siril 1.4.6 PyQt6 Window for RC BlurXTerminator."""
+        """Standalone Siril 1.4.6 PyQt6 Window for SC BlurXTerminator."""
 
         def __init__(self, siril: Any) -> None:
             super().__init__()
@@ -1629,7 +1631,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             self._last_pipe_prog_t: float = 0.0
 
             self.setWindowTitle(
-                f"RC BlurXTerminator v{VERSION} — 窄带星点与细节反卷积 (ASI294MM Pro Optimized)"
+                f"SC BlurXTerminator v{VERSION} — 窄带星点与细节反卷积 (ASI294MM Pro Optimized)"
             )
             self.setMinimumWidth(680)
 
@@ -1644,7 +1646,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             hdr = QHBoxLayout()
             title_col = QVBoxLayout()
             title_col.setSpacing(2)
-            t_lbl = QLabel("✦ RC BlurXTerminator — 窄带星点与细节反卷积")
+            t_lbl = QLabel("✦ SC BlurXTerminator — 窄带星点与细节反卷积")
             t_lbl.setObjectName("TitleBanner")
             sub_lbl = QLabel(
                 "Spatially-Variant Moffat PSF Deconvolution & OIII/Ha Halo Control  |  ZWO ASI294MM Pro Edition"
@@ -1858,7 +1860,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 if not silent:
                     self.progress_bar.setValue(0)
                     self.progress_bar.setFormat("已恢复原图 / Original Image Restored")
-                    self.siril.log("[RC BlurXTerminator] 已恢复预览前原图。", s.LogColor.BLUE)
+                    self.siril.log("[SC BlurXTerminator] 已恢复预览前原图。", s.LogColor.BLUE)
             except Exception as exc:
                 if not silent:
                     QMessageBox.warning(self, "恢复原图失败", f"无法写回 Siril 图像缓冲区:\n{exc}")
@@ -1925,7 +1927,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                         f"选区预览已更新 ({w}×{h}, {elapsed:.2f}s) — 点击 [恢复原图] 对比前后效果"
                     )
                     self.siril.log(
-                        f"[RC BlurXTerminator] 选区 ROI 预览已叠加 ({w}×{h}, {elapsed:.2f}s)",
+                        f"[SC BlurXTerminator] 选区 ROI 预览已叠加 ({w}×{h}, {elapsed:.2f}s)",
                         s.LogColor.BLUE,
                     )
                 else:
@@ -1952,7 +1954,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                         f"✅ 全图反卷积完成 ({elapsed:.2f}s) — 已保存 Siril 撤销点 (Ctrl+Z)"
                     )
                     self.siril.log(
-                        f"[RC BlurXTerminator] 全图反卷积完成 ({elapsed:.2f}s)! 可按 Ctrl+Z 撤销。",
+                        f"[SC BlurXTerminator] 全图反卷积完成 ({elapsed:.2f}s)! 可按 Ctrl+Z 撤销。",
                         s.LogColor.GREEN,
                     )
             except Exception as exc:
@@ -1972,7 +1974,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             self._set_busy_ui(False)
             self.progress_bar.setValue(0)
             self.progress_bar.setFormat("⏹ 已取消处理 / Cancelled")
-            self.siril.log("[RC BlurXTerminator] 用户已取消处理。", s.LogColor.SALMON)
+            self.siril.log("[SC BlurXTerminator] 用户已取消处理。", s.LogColor.SALMON)
 
         def _on_worker_failed(self, err_msg: str, tb_str: str) -> None:
             try:
@@ -1982,10 +1984,10 @@ def get_qt_Exports() -> Dict[str, Any]:
             self._set_busy_ui(False)
             self.progress_bar.setValue(0)
             self.progress_bar.setFormat("❌ 处理出错 / Error")
-            self.siril.log(f"[RC BlurXTerminator] Error: {err_msg}", s.LogColor.RED)
+            self.siril.log(f"[SC BlurXTerminator] Error: {err_msg}", s.LogColor.RED)
             QMessageBox.critical(
                 self,
-                "RC BlurXTerminator 错误",
+                "SC BlurXTerminator 错误",
                 f"推理过程中发生错误:\n{err_msg}\n\n详细信息:\n{tb_str[-800:]}",
             )
 
@@ -2018,7 +2020,7 @@ def launch_siril_gui(
     lang: Optional[str] = None,
 ) -> int:
     _require_rc_backend()
-    from rc_astro_siril.studio_ui import launch_nebula_glass_studio
+    from sc_astro_siril.studio_ui import launch_nebula_glass_studio
 
     return launch_nebula_glass_studio(
         siril_iface=siril,
@@ -2045,9 +2047,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not args.input and not args.output:
             parser.print_help()
             print(
-                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> RC_BlurXTerminator] 中点击即可启动 NebulaGlass AI Studio 图形界面；\n"
-                "桌面独立启动 GUI: python RC_BlurXTerminator.py --gui [--input <in.fit>]\n"
-                "独立命令行批处理: python RC_BlurXTerminator.py --input <in.fit> --output <out.fit>"
+                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> SC_Astro_Studio] 中点击即可启动 NebulaGlass AI Studio 图形界面；\n"
+                "桌面独立启动 GUI: python SC_Astro_Studio.py --tool blurx --gui [--input <in.fit>]\n"
+                "独立命令行批处理: python SC_Astro_Studio.py --tool blurx --input <in.fit> --output <out.fit>"
             )
             return 0
         return run_standalone_cli(args)

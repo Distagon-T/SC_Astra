@@ -33,8 +33,8 @@ for _p in (
 import numpy as np
 
 import install_to_siril
-from rc_astro_siril import processors
-from rc_astro_siril.studio_ui import (
+from sc_astro_siril import processors
+from sc_astro_siril.studio_ui import (
     build_nebula_glass_stylesheet,
     compute_log_histogram,
     filter_accent_colors,
@@ -94,7 +94,7 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
             self.assertIn("CoreML", info["name"])
 
     def test_macos_siril_paths_and_lf_installer_script(self) -> None:
-        from rc_astro_siril import sensor_physics
+        from sc_astro_siril import sensor_physics
 
         with mock.patch.object(sys, "platform", "darwin"):
             ini_path = install_to_siril.default_siril_config_path()
@@ -112,6 +112,78 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
             raw = sh_path.read_bytes()
         self.assertNotIn(b"\r\n", raw, "install_mac_m_series.sh must use pure Unix LF line endings!")
         self.assertTrue(raw.startswith(b"#!/usr/bin/env bash\n"))
+        sh_txt = raw.decode("utf-8")
+        self.assertIn("sc_astro.pth", sh_txt)
+        self.assertIn("SC_Astro_Studio.py", sh_txt)
+        self.assertIn("field_joint.pt", sh_txt)
+        self.assertIn("narrowband.pt", sh_txt)
+
+    def test_apple_silicon_fieldnet_and_narrowbandnet_mps_fp32_and_coreml(self) -> None:
+        """Verify both newly trained linear models (FieldNet & NarrowbandNet) adapt cleanly to Apple Silicon M1-M4."""
+        # 1. Verify Siril scripts directory is consolidated to exactly ONE entry script: SC_Astro_Studio.py
+        plugin_scripts = sorted(p.name for p in (WORKSPACE_ROOT / "siril_plugins").glob("*.py"))
+        self.assertEqual(plugin_scripts, ["SC_Astro_Studio.py"])
+
+        # 2. Verify FieldNet & NarrowbandNet force exact FP32 on Apple Silicon Metal MPS (no FP16 linear bias)
+        #    and gracefully fall back to CPU if an MPS device call raises RuntimeError.
+        import torch
+
+        real_to = torch.nn.Module.to
+        real_tensor_to = torch.Tensor.to
+
+        def _fake_mod_to(self_m, *args, **kwargs):
+            if args and str(args[0]) == "mps":
+                return real_to(self_m, "cpu", *args[1:], **kwargs)
+            return real_to(self_m, *args, **kwargs)
+
+        def _fake_tensor_to(self_t, *args, **kwargs):
+            if args and str(args[0]) == "mps":
+                return real_tensor_to(self_t, "cpu", *args[1:], **kwargs)
+            return real_tensor_to(self_t, *args, **kwargs)
+
+        with (
+            mock.patch("torch.cuda.is_available", return_value=False),
+            mock.patch.object(processors, "_is_torch_mps_available", return_value=True),
+            mock.patch.object(processors, "_check_mps_fp16_autocast", return_value=True),
+            mock.patch.object(processors, "_detect_apple_silicon_name", return_value="Apple M4 Max"),
+            mock.patch.object(torch.nn.Module, "to", _fake_mod_to),
+            mock.patch.object(torch.Tensor, "to", _fake_tensor_to),
+        ):
+            for model_key, in_ch in (("field_joint", 3), ("narrowband", 1)):
+                processors.clear_model_cache()
+                runner, meta = processors._get_neural_runner(model_key, model_key, True, lambda x: x)
+                self.assertEqual(meta["backend"], "torch")
+                self.assertEqual(meta["device"]["device"], "mps")
+                self.assertFalse(meta["device"]["fp16"], f"{model_key} must use exact FP32 on Apple Metal MPS")
+                sample = np.zeros((1, in_ch, 32, 32), dtype=np.float32)
+                out = runner(sample)
+                self.assertTrue(np.isfinite(out).all())
+
+        # 3. Verify CoreML MLProgram ONNX routing for FieldNet & NarrowbandNet when PyTorch is absent
+        fake_ort = mock.MagicMock()
+        fake_ort.get_available_providers.return_value = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+        fake_sess = mock.MagicMock()
+        fake_sess.get_inputs.return_value = [mock.MagicMock(name="input", shape=[1, 1, "height", "width"])]
+        fake_sess.get_inputs.return_value[0].name = "input"
+        fake_sess.run.return_value = [np.zeros((1, 1, 32, 32), dtype=np.float32)]
+        fake_ort.InferenceSession.return_value = fake_sess
+
+        with (
+            mock.patch.object(processors, "_try_import_torch", return_value=None),
+            mock.patch.object(processors, "_try_import_ort", return_value=fake_ort),
+            mock.patch.object(processors, "_detect_apple_silicon_name", return_value="Apple M3 Pro"),
+        ):
+            for model_key in ("field_joint", "narrowband"):
+                processors.clear_model_cache()
+                runner, meta = processors._get_neural_runner(model_key, model_key, True, lambda x: x)
+                self.assertEqual(meta["backend"], "onnx")
+                self.assertEqual(meta["device"]["device"], "coreml")
+                prov_arg = fake_ort.InferenceSession.call_args.kwargs["providers"]
+                self.assertEqual(prov_arg[0][0], "CoreMLExecutionProvider")
+                self.assertEqual(prov_arg[0][1].get("ModelFormat"), "MLProgram")
+                self.assertEqual(prov_arg[0][1].get("MLComputeUnits"), "ALL")
+                out = runner(np.zeros((1, 1, 32, 32), dtype=np.float32))
+                self.assertEqual(out.shape, (1, 1, 32, 32))
 
 
 class TestNebulaGlassStudioUI(unittest.TestCase):
@@ -181,7 +253,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         from contextlib import contextmanager
         from PyQt6.QtCore import QEventLoop, QTimer
         from PyQt6.QtWidgets import QApplication
-        import RC_BlurXTerminator as mod_bxt
+        from sc_astro_siril.plugins import sc_blurx as mod_bxt
 
         # 1. Verify extract_padded_roi + paste_roi_into_image exact bounds for 2D & 3D
         rng = np.random.default_rng(101)
@@ -267,7 +339,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
 
         # Launch window, trigger real ROI preview click + Full Apply click via event loop
         errors = []
-        import rc_astro_siril.studio_ui as sui
+        import sc_astro_siril.studio_ui as sui
 
         done_loop = QEventLoop()
 
@@ -324,7 +396,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         from PyQt6.QtCore import QEventLoop, QTimer
         from PyQt6.QtNetwork import QLocalSocket
         from PyQt6.QtWidgets import QApplication
-        import rc_astro_siril.studio_ui as sui
+        import sc_astro_siril.studio_ui as sui
 
         app = QApplication.instance() or QApplication(sys.argv)
         test_pipe = f"SC_Astra_UnitTest_IPC_{os.getpid()}"
@@ -360,14 +432,14 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
     def test_broadband_lrgb_channel_detection_psf_align_and_reference_guide(self) -> None:
         """Verify single-file Universal default, Batch trailing-suffix routing, RGB PSF align, and 11-row UI reference guide."""
         from astropy.io import fits
-        import RC_BlurXTerminator as mod_bxt
-        from rc_astro_siril.batch_runner import (
+        from sc_astro_siril.plugins import sc_blurx as mod_bxt
+        from sc_astro_siril.batch_runner import (
             build_batch_plan,
             discover_batch_fits_files,
             execute_batch_jobs,
         )
-        from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
-        from rc_astro_siril.sensor_physics import (
+        from sc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+        from sc_astro_siril.sensor_physics import (
             analyze_fits_context,
             detect_specific_channel,
             match_channel_by_filename_suffix,
@@ -460,8 +532,8 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             QLabel,
             QPushButton,
         )
-        import rc_astro_siril.i18n as i18n
-        import rc_astro_siril.studio_ui as sui
+        import sc_astro_siril.i18n as i18n
+        import sc_astro_siril.studio_ui as sui
 
         prefs_fp = i18n._prefs_file_path()
         prev_prefs = prefs_fp.read_bytes() if prefs_fp.is_file() else None
@@ -536,17 +608,18 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             win.close()
             app.processEvents()
 
-            # 5. Verify 1-click English plugin entry script CLI `--help`
-            en_plugin = WORKSPACE_ROOT / "siril_plugins" / "SC_Astra_Studio_EN.py"
-            self.assertTrue(en_plugin.is_file())
-            proc = subprocess.run(
-                [sys.executable, str(en_plugin), "--help"],
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("--lang", proc.stdout)
+            # 5. Verify unified single-entry SC_Astro_Studio.py CLI `--help` and `--tool` routing
+            studio_plugin = WORKSPACE_ROOT / "siril_plugins" / "SC_Astro_Studio.py"
+            self.assertTrue(studio_plugin.is_file())
+            for extra_args in (["--help"], ["--tool", "noisex", "--help"], ["--tool", "starx", "--help"]):
+                proc = subprocess.run(
+                    [sys.executable, str(studio_plugin), *extra_args],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("--lang", proc.stdout)
         finally:
             if prev_prefs is None:
                 if prefs_fp.is_file():
@@ -557,11 +630,11 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
     def test_noisex_rgb_chroma_decoupling_and_broadband_lrgb_presets(self) -> None:
         """Verify linked-MTF RGB Y/Cb/Cr chroma mottle suppression, star color preservation, and L/R/G/B/RGB presets."""
         from scipy.ndimage import gaussian_filter
-        import RC_NoiseXTerminator as mod_nxt
-        import rc_astro_siril.i18n as i18n
-        from rc_astro_siril.mtf_tiling import mtf_stretch_linked_rgb, mtf_unstretch
-        from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
-        from rc_astro_siril.sensor_physics import analyze_fits_context
+        from sc_astro_siril.plugins import sc_noisex as mod_nxt
+        import sc_astro_siril.i18n as i18n
+        from sc_astro_siril.mtf_tiling import mtf_stretch_linked_rgb, mtf_unstretch
+        from sc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+        from sc_astro_siril.sensor_physics import analyze_fits_context
 
         rng = np.random.default_rng(2026)
 
@@ -656,7 +729,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
     def test_starx_zero_black_pockmarks_on_tight_pedestal_linear_narrowband(self) -> None:
         """Regression test for r_SII_denoised.fit: zero black pockmarks on tight-pedestal denoised linear FITS."""
         from scipy.ndimage import percentile_filter
-        from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+        from sc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
 
         rng = np.random.default_rng(434)
         h, w = 512, 512
@@ -716,7 +789,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
         from astropy.io import fits
         from PyQt6.QtCore import QEventLoop, QTimer
         from PyQt6.QtWidgets import QApplication
-        import rc_astro_siril.studio_ui as sui
+        import sc_astro_siril.studio_ui as sui
 
         rng = np.random.default_rng(777)
         test_dir = TMP_ROOT / "sync_save_test"
@@ -966,10 +1039,10 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
     def test_starx_v5_6channel_presets_filament_guard_and_architecture(self) -> None:
         """Verify StarXNetV2 4-channel architecture, 6-channel presets/reference guide, and anisotropic filament guard."""
         import torch
-        import RC_StarXTerminator as mod_sxt
-        from rc_astro_siril import i18n
-        from rc_astro_siril.architectures import StarXNetV2
-        from rc_astro_siril.sensor_physics import analyze_fits_context
+        from sc_astro_siril.plugins import sc_starx as mod_sxt
+        from sc_astro_siril import i18n
+        from sc_astro_siril.architectures import StarXNetV2
+        from sc_astro_siril.sensor_physics import analyze_fits_context
 
         # 1. Verify StarXNetV2 4-channel multi-scale architecture & non-brightening invariant
         net = StarXNetV2(in_ch=4, out_ch=1, width=16).eval()

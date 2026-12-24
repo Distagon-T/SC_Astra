@@ -12,7 +12,7 @@ import torch
 from astropy.io import fits
 from torch.nn import functional as F
 
-from rc_astro_siril.field_rgb import FieldNet, encode, pedestal
+from sc_astro_siril.field_rgb import FieldNet, encode, pedestal
 
 
 def sky_patches(image, size=160):

@@ -4,7 +4,7 @@
 
 ## 单独处理和流水线处理
 
-在 Siril 的脚本菜单中，`RC_StarXTerminator.py` 打开去星页，`RC_NoiseXTerminator.py` 打开降噪页，`RC_BlurXTerminator.py` 打开反卷积页。这三个脚本共用同一个工作台。可以从任一入口切换到 **流水线**，也可以用 `RC_Astro_Narrowband_Suite.py` 直接打开流水线。
+在 Siril 的脚本菜单中，`SC_Astro_Studio.py` 打开去星页，`SC_Astro_Studio.py` 打开降噪页，`SC_Astro_Studio.py` 打开反卷积页。这三个脚本共用同一个工作台。可以从任一入口切换到 **流水线**，也可以用 `SC_Astro_Studio.py` 直接打开流水线。
 
 1. 先在 Siril 中打开图像，选一个同时包含亮星、暗背景和星云边缘的区域。打开项目中的 StarX 插件或工作台，切换到 **StarX**。
 2. 只去星时使用 **StarX**，关闭回叠。只降噪时使用 **NoiseX**，可以直接载入已有的无星图。需要连续处理时进入 **流水线**，取消 BlurX，勾选 StarX 和 NoiseX。先在各自的页面配置参数。
@@ -39,21 +39,21 @@
 在 Siril 脚本中使用已注册的插件，可将脚本名替换为完整路径。
 
 ```text
-pyscript RC_StarXTerminator.py --apply --generate-stars
-pyscript RC_NoiseXTerminator.py --apply --denoise 0.91 --detail 0.20
+pyscript SC_Astro_Studio.py --apply --generate-stars
+pyscript SC_Astro_Studio.py --apply --denoise 0.91 --detail 0.20
 ```
 
 通过套件指定参数时，可用下面的命令。
 
 ```text
-pyscript RC_Astro_Narrowband_Suite.py --apply --steps sxt,nxt --denoise 0.88 --detail 0.24 --chroma-denoise 0.85 --recombine --shrink-strength 0.75 --generate-stars
+pyscript SC_Astro_Studio.py --apply --steps sxt,nxt --denoise 0.88 --detail 0.24 --chroma-denoise 0.85 --recombine --shrink-strength 0.75 --generate-stars
 ```
 
 不加 `--recombine` 时输出无星图。只设置 `--shrink-strength` 不会自动切换主图类型。Python 调用保留原有处理器默认设置，通用模型需显式传入 `adaptive=True`。
 
 ```python
 from dataclasses import replace
-from rc_astro_siril import NoiseXParams, StarXParams, run_starx, run_noisex, recompose_image
+from sc_astro_siril import NoiseXParams, StarXParams, run_starx, run_noisex, recompose_image
 
 noise = NoiseXParams(adaptive=True, denoise=.88, detail=.24, chroma_denoise=.85)
 params = StarXParams(adaptive=True, generate_stars=True)
@@ -62,4 +62,4 @@ clean, info = run_noisex(sky, noise)
 recombined, info = recompose_image(clean, stars, replace(params, recombine=True, shrink_strength=.75))
 ```
 
-模型随项目放在 `rc_astro_siril/weights/field_joint.pt` 和 `field_joint.onnx`。运行时优先 PyTorch，也支持 ONNX Runtime。早期型号和针对 IC434 的独立脚本仍可使用。新模型的训练入口为 `python -m training.train_field_joint --output models/field_joint_new.pt`，使用已有 `datasets/starless_v5/starless_v5_clean_bank.npz` 中分开的训练和验证纹理，叠加随机 Moffat 星点、不同欠采样程度、通道色差、插值噪声和信号相关噪声。本次训练为 15,000 步，未使用指定马头星云图作为训练输入。验证集损失只用于选择模型，不能直接解释为实拍信噪比。
+模型随项目放在 `sc_astro_siril/weights/field_joint.pt` 和 `field_joint.onnx`。运行时优先 PyTorch，也支持 ONNX Runtime。早期型号和针对 IC434 的独立脚本仍可使用。新模型的训练入口为 `python -m training.train_field_joint --output models/field_joint_new.pt`，使用已有 `datasets/starless_v5/starless_v5_clean_bank.npz` 中分开的训练和验证纹理，叠加随机 Moffat 星点、不同欠采样程度、通道色差、插值噪声和信号相关噪声。本次训练为 15,000 步，未使用指定马头星云图作为训练输入。验证集损失只用于选择模型，不能直接解释为实拍信噪比。

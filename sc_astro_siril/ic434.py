@@ -1,4 +1,4 @@
-"""Linear IC434 processing recipe. Run python -m rc_astro_siril.ic434 --help."""
+"""Linear IC434 processing recipe. Run python -m sc_astro_siril.ic434 --help."""
 import argparse
 from pathlib import Path
 
@@ -75,7 +75,7 @@ def write_product(path, data, hdr, logs):
 
 def save_products(out, header, zero, d, s, small):
     out.mkdir(exist_ok=True, parents=True)
-    logs = ['SC_Astra IC434 / linear RGB / independent FieldNet 7750',
+    logs = ['SC Astro IC434 / linear RGB / independent FieldNet 7750',
             'Empirical RGB wings and directional residual correction.',
             'Occluded cores estimated. Local cosmetic noise spectrum matched.',
             'No narrowband signal mixed into the RGB data.']

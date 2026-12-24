@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from rc_astro_siril.field_rgb import FieldNet, encode
+from sc_astro_siril.field_rgb import FieldNet, encode
 
 
 def batch(bank, count=12, n=128):
@@ -85,27 +85,35 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bank', type=Path, default=Path('datasets/starless_v5/starless_v5_clean_bank.npz'))
     p.add_argument('--steps', type=int, default=15000)
-    p.add_argument('--output', type=Path, default=Path('rc_astro_siril/weights/field_joint.pt'))
+    p.add_argument('--output', type=Path, default=Path('sc_astro_siril/weights/field_joint.pt'))
+    p.add_argument('--device', default='auto', choices=('auto', 'cuda', 'mps', 'cpu'))
     args = p.parse_args()
     if args.output.exists():
         p.error('Use a fresh output path')
     args.output.parent.mkdir(exist_ok=True, parents=True)
+    if args.device == 'auto':
+        mps = getattr(getattr(torch, 'backends', None), 'mps', None)
+        dev_str = 'cuda' if torch.cuda.is_available() else ('mps' if (mps and mps.is_built() and mps.is_available()) else 'cpu')
+    else:
+        dev_str = args.device
+    use_cuda = dev_str == 'cuda'
     torch.manual_seed(4341)
     torch.set_num_threads(2)
     t0 = time.time()
-    net = FieldNet(outputs=4).to('cuda', memory_format=torch.channels_last)
+    mem_fmt = torch.channels_last if use_cuda else torch.contiguous_format
+    net = FieldNet(outputs=4).to(dev_str, memory_format=mem_fmt)
     with np.load(args.bank) as bank:
-        train = torch.from_numpy(bank['train_patches_384']).cuda()
-        check = torch.from_numpy(bank['val_patches_384']).cuda()
+        train = torch.from_numpy(bank['train_patches_384']).to(dev_str)
+        check = torch.from_numpy(bank['val_patches_384']).to(dev_str)
     fixed = [batch(check) for _ in range(10)]
-    opt = torch.optim.AdamW(net.parameters(), fused=True)
+    opt = torch.optim.AdamW(net.parameters(), fused=use_cuda)
     sch = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=.00092, pct_start=.07,
                                               total_steps=args.steps, final_div_factor=8)
-    scaler = torch.amp.GradScaler('cuda', init_scale=1024)
+    scaler = torch.amp.GradScaler('cuda', init_scale=1024, enabled=use_cuda)
     best = float('inf')
     for step in range(1, args.steps+1):
         opt.zero_grad(set_to_none=True)
-        with torch.autocast('cuda'):
+        with torch.autocast('cuda', enabled=use_cuda):
             err = loss(net, batch(train))
         scaler.scale(err).backward()
         scaler.unscale_(opt)
@@ -114,7 +122,7 @@ def main():
         scaler.update()
         sch.step()
         if step in (1, 50, args.steps) or step % 500 == 0:
-            with torch.no_grad(), torch.autocast('cuda'):
+            with torch.no_grad(), torch.autocast('cuda', enabled=use_cuda):
                 val = torch.stack([loss(net, v) for v in fixed]).mean().item()
             print(f'{step} train {err.item():.5f} val {val:.5f} {time.time()-t0:.1f}s', flush=True)
             if val < best:

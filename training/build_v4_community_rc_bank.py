@@ -34,9 +34,9 @@ for p in (str(ROOT), str(ROOT / ".py312_packages")):
 import numpy as np
 from astropy.io import fits
 
-from rc_astro_siril.mtf_tiling import mtf_stretch
-from rc_astro_siril.psf_estimator import estimate_psf_field, normalize_fwhm
-from rc_astro_siril.sensor_physics import FILTER_CODES, normalize_filter_name
+from sc_astro_siril.mtf_tiling import mtf_stretch
+from sc_astro_siril.psf_estimator import estimate_psf_field, normalize_fwhm
+from sc_astro_siril.sensor_physics import FILTER_CODES, normalize_filter_name
 from tests.rc_scale_120_benchmark import stretch_with_ref_state
 from training.build_v2_nasa_gaia_bank import (
     gaia_guided_starless_extraction,

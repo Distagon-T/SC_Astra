@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from rc_astro_siril.batch_runner import build_batch_plan, execute_batch_jobs
-from rc_astro_siril.field_joint import (_render, _repair_cores, _wings,
+from sc_astro_siril.batch_runner import build_batch_plan, execute_batch_jobs
+from sc_astro_siril.field_joint import (_render, _repair_cores, _wings,
                                         compose, contraction, measure_field)
-from rc_astro_siril.processors import (NoiseXParams, StarXParams, plan_field_stages,
+from sc_astro_siril.processors import (NoiseXParams, StarXParams, plan_field_stages,
                                        run_noisex, run_starx, recompose_image)
 
 
@@ -52,10 +52,10 @@ class TestFieldJoint(unittest.TestCase):
         self.assertFalse(sp.recombine)
         self.assertTrue(sp.generate_stars)
         self.assertEqual(plan_field_stages(['sxt', 'nxt'], self.sp)[0], ['sxt', 'nxt'])
-        with patch('rc_astro_siril.field_denoise.denoise', side_effect=AssertionError):
+        with patch('sc_astro_siril.field_denoise.denoise', side_effect=AssertionError):
             sky, s, _ = run_starx(a, sp)
         np.testing.assert_allclose(sky+s, a, atol=6e-8)
-        with patch('rc_astro_siril.field_joint.separate', side_effect=AssertionError):
+        with patch('sc_astro_siril.field_joint.separate', side_effect=AssertionError):
             clean, _ = run_noisex(sky, self.np)
         out, info = recompose_image(clean, s, requested, cache_preview=True)
         y, star, factor, _ = info['preview_layers']
@@ -140,7 +140,7 @@ class TestFieldJoint(unittest.TestCase):
             self.assertEqual(len(profiles), expected)
 
     def test_mono_faint_star_wings_and_offset_reflection(self):
-        from rc_astro_siril.field_aureole import balance_mono_wings
+        from sc_astro_siril.field_aureole import balance_mono_wings
         y, x = np.ogrid[-310:311, -310:311]
         r = np.hypot(y, x)
         sigma = .00015
@@ -197,7 +197,7 @@ class TestFieldJoint(unittest.TestCase):
             self.assertTrue(np.all(result <= data+1.e-7))
 
     def test_extended_wing_never_darkens_a_quiet_transition(self):
-        from rc_astro_siril.field_aureole import _limit_annular_deficit
+        from sc_astro_siril.field_aureole import _limit_annular_deficit
         y, x = np.ogrid[-316:317, -316:317]
         r = np.hypot(y, x)
         sigma = .00013
@@ -254,7 +254,7 @@ class TestFieldJoint(unittest.TestCase):
         except ImportError:
             self.skipTest("ONNX Runtime is not installed")
         a = field()
-        with patch('rc_astro_siril.processors._try_import_torch', return_value=None):
+        with patch('sc_astro_siril.processors._try_import_torch', return_value=None):
             out, meta = run_noisex(a, self.np)
         self.assertEqual(meta['backend'], 'onnx')
         ref, _ = run_noisex(a, self.np)
@@ -267,7 +267,7 @@ class TestStudioRecompose(unittest.TestCase):
         from PyQt6.QtWidgets import QApplication
         from PyQt6.QtTest import QTest
         from astropy.io import fits
-        import rc_astro_siril.studio_ui as ui
+        import sc_astro_siril.studio_ui as ui
 
         app = QApplication.instance() or QApplication([])
         app.setQuitOnLastWindowClosed(False)

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SC_Astra v4 — One-Click macOS Apple Silicon (M1 / M2 / M3 / M4) Installer
-# NebulaGlass AI Studio & Narrowband Neural Suite for Siril 1.4.x
+# SC Astro — One-Click macOS Apple Silicon (M1 / M2 / M3 / M4) Installer
+# NebulaGlass AI Studio + Linear FieldNet & NarrowbandNet Suite for Siril 1.4.x
 # ==============================================================================
 set -euo pipefail
 
+export PYTORCH_ENABLE_MPS_FALLBACK=1
+
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "======================================================================"
-echo "     SC_Astra v4 — macOS Apple Silicon (M1 / M2 / M3 / M4) Setup     "
+echo "      SC Astro — macOS Apple Silicon (M1 / M2 / M3 / M4) Setup        "
 echo "======================================================================"
 echo "Repository : ${REPO_DIR}"
 echo "Arch       : $(uname -m) | Chip: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo 'Apple Silicon')"
@@ -41,34 +43,54 @@ echo "[1/4] Installing ARM64 Apple Silicon dependencies (PyTorch MPS + CoreML + 
 "${SIRIL_PY}" -m pip install --upgrade pip
 "${SIRIL_PY}" -m pip install numpy scipy astropy PyQt6 onnxruntime torch
 
-# Link repository package into Siril's site-packages so `rc_astro_siril` resolves everywhere
+# Link repository package into Siril's site-packages so `sc_astro_siril` resolves everywhere
 SITE_PKGS="$("${SIRIL_PY}" -c 'import site; print(site.getsitepackages()[0])')"
-echo "${REPO_DIR}" > "${SITE_PKGS}/sc_astra.pth"
-echo "Linked ${SITE_PKGS}/sc_astra.pth -> ${REPO_DIR}"
+rm -f "${SITE_PKGS}/sc_astra.pth"
+echo "${REPO_DIR}" > "${SITE_PKGS}/sc_astro.pth"
+echo "Linked ${SITE_PKGS}/sc_astro.pth -> ${REPO_DIR}"
 
-# 2. Download pre-trained v4 weights from GitHub Releases if not present locally
-if [[ ! -f "${REPO_DIR}/models/blurx_nb_v1.pt" ]] || [[ ! -f "${REPO_DIR}/models/noisex_nb_v1.pt" ]] || [[ ! -f "${REPO_DIR}/models/starx_nb_v1.pt" ]]; then
-  echo "[2/4] Downloading SC_Astra v4 pre-trained weights from GitHub Releases..."
-  "${SIRIL_PY}" "${REPO_DIR}/download_weights.py"
+# 2. Verify bundled linear StarX (FieldNet) & Narrowband NoiseX (NarrowbandNet) weights;
+#    download optional BlurX / legacy weights from GitHub Releases if not present locally
+echo "[2/4] Verifying bundled FieldNet & NarrowbandNet weights in sc_astro_siril/weights/..."
+for wf in field_joint.pt field_joint.onnx narrowband.pt narrowband.onnx; do
+  if [[ ! -f "${REPO_DIR}/sc_astro_siril/weights/${wf}" ]]; then
+    echo "  [ERR] Missing bundled weight: ${REPO_DIR}/sc_astro_siril/weights/${wf}" >&2
+    exit 1
+  fi
+done
+echo "  [OK] Bundled FieldNet & NarrowbandNet (.pt + .onnx) weights verified."
+
+if [[ ! -f "${REPO_DIR}/models/blurx_nb_v1.pt" ]]; then
+  echo "  Downloading optional BlurX & legacy v4 weights from GitHub Releases..."
+  "${SIRIL_PY}" "${REPO_DIR}/download_weights.py" || echo "  [WARN] Optional release weights skipped (StarX & Narrowband NoiseX remain 100% ready)."
 else
-  echo "[2/4] Pre-trained SC_Astra v4 weights already present in models/."
+  echo "  [OK] Optional BlurX / legacy weights already present in models/."
 fi
 
-# 3. Probe Metal MPS / CoreML acceleration
-echo "[3/4] Verifying Apple Silicon Metal MPS / CoreML Neural Engine acceleration..."
+# 3. Smoke-test Apple Silicon Metal MPS / CoreML inference on BOTH newly trained models
+echo "[3/4] Verifying Apple Silicon Metal MPS / CoreML inference on FieldNet & NarrowbandNet..."
 "${SIRIL_PY}" -c "
-import sys
+import os, sys, numpy as np
+os.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')
 sys.path.insert(0, '${REPO_DIR}')
-from rc_astro_siril.processors import get_device_info
+from sc_astro_siril import StarXParams, NoiseXParams, get_device_info, run_starx, run_noisex
+
 print('  Active Accelerator:', get_device_info(use_gpu=True))
+rng = np.random.default_rng(7)
+sample = rng.normal(0.004, 0.00014, (128, 128)).astype(np.float32)
+starless, stars, sx_info = run_starx(sample, StarXParams(adaptive=True, generate_stars=True, use_gpu=True, tile_size=128))
+den, nx_info = run_noisex(starless, NoiseXParams(adaptive=True, filter_override='OIII', use_gpu=True, hot_pixel_rts_clean=False, tile_size=128))
+assert np.isfinite(starless).all() and np.isfinite(den).all()
+print('  [OK] FieldNet StarX       :', sx_info['model_version'], '|', sx_info['backend'], '|', sx_info['device'])
+print('  [OK] NarrowbandNet NoiseX :', nx_info['model_version'], '|', nx_info['backend'], '|', nx_info['device'])
 "
 
-# 4. Register plugins into macOS Siril 1.4 config.1.4.ini
-echo "[4/4] Registering SC_Astra plugins into Siril 1.4 Scripts menu..."
+# 4. Register single unified SC_Astro_Studio.py into macOS Siril 1.4 config.1.4.ini
+echo "[4/4] Registering SC_Astro_Studio.py into Siril 1.4 Scripts menu..."
 "${SIRIL_PY}" "${REPO_DIR}/install_to_siril.py"
 
 echo "======================================================================"
-echo "  Done! Open Siril.app -> Scripts -> RC_Astro_Narrowband_Suite        "
+echo "  Done! Open Siril.app -> Scripts -> SC_Astro_Studio                  "
 echo "  Or launch standalone UI:                                            "
-echo "    ${SIRIL_PY} ${REPO_DIR}/siril_plugins/RC_Astro_Narrowband_Suite.py --gui"
+echo "    ${SIRIL_PY} ${REPO_DIR}/siril_plugins/SC_Astro_Studio.py --gui"
 echo "======================================================================"

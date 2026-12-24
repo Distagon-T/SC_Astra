@@ -1,4 +1,4 @@
-"""Comprehensive Production Unit Tests for `rc_astro_siril` Core Physics & Neural Engine.
+"""Comprehensive Production Unit Tests for `sc_astro_siril` Core Physics & Neural Engine.
 
 Verifies:
   1. Sony IMX492 (ZWO ASI294MM Pro) OEM QE curve, FITSContext header/FKeywords parsing,
@@ -35,8 +35,8 @@ if str(WORKSPACE_ROOT) not in sys.path:
 import numpy as np
 from scipy.ndimage import convolve
 
-from rc_astro_siril.mtf_tiling import mtf_stretch, mtf_unstretch, tiled_inference
-from rc_astro_siril.processors import (
+from sc_astro_siril.mtf_tiling import mtf_stretch, mtf_unstretch, tiled_inference
+from sc_astro_siril.processors import (
     BlurXParams,
     NoiseXParams,
     StarXParams,
@@ -47,12 +47,12 @@ from rc_astro_siril.processors import (
     run_noisex,
     run_starx,
 )
-from rc_astro_siril.psf_estimator import (
+from sc_astro_siril.psf_estimator import (
     estimate_psf_field,
     normalize_fwhm,
     render_elliptical_moffat_kernel,
 )
-from rc_astro_siril.sensor_physics import (
+from sc_astro_siril.sensor_physics import (
     FILTER_CODES,
     analyze_fits_context,
     clean_rts_warm_pixels,
@@ -398,7 +398,7 @@ class TestPSFEstimator(unittest.TestCase):
 class TestNeuralArchitecturesAndProcessors(unittest.TestCase):
     def test_architectures_forward_backward_and_onnx(self) -> None:
         import torch
-        from rc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
+        from sc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
         blur_net = BlurXNet().to(device)
@@ -460,7 +460,7 @@ class TestNeuralArchitecturesAndProcessors(unittest.TestCase):
 
     def test_processors_2d_3d_float32_uint16_and_pt_loading(self) -> None:
         import torch
-        from rc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
+        from sc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
 
         self.assertEqual(get_models_dir(), WORKSPACE_ROOT / "models")
         dev_info = get_device_info(use_gpu=True)

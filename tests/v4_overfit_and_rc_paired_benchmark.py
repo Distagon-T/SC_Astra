@@ -42,10 +42,10 @@ from PyQt6.QtGui import (
     QPen,
 )
 
-from rc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
-from rc_astro_siril.mtf_tiling import mtf_stretch, tiled_inference
-from rc_astro_siril.psf_estimator import estimate_psf_field, normalize_fwhm
-from rc_astro_siril.sensor_physics import FILTER_CODES, estimate_local_noise_map, normalize_filter_name
+from sc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
+from sc_astro_siril.mtf_tiling import mtf_stretch, tiled_inference
+from sc_astro_siril.psf_estimator import estimate_psf_field, normalize_fwhm
+from sc_astro_siril.sensor_physics import FILTER_CODES, estimate_local_noise_map, normalize_filter_name
 from scipy.ndimage import gaussian_filter
 from tests.head_to_head_vs_siril_builtin import (
     draw_header,

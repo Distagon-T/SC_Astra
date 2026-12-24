@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-SC_Astra v4 Pre-Trained Weights Downloader
-==========================================
-Downloads pre-trained v4 `.pt` (PyTorch CUDA / Apple Metal MPS) and/or `.onnx`
-(ONNX Runtime CoreML / DirectML / CPU) weights from GitHub Releases into `models/`.
+SC Astro Pre-Trained Weights Downloader
+=======================================
+Downloads optional BlurX & legacy v4 `.pt` (PyTorch CUDA / Apple Metal MPS) and/or
+`.onnx` (ONNX Runtime CoreML / DirectML / CPU) weights from GitHub Releases into `models/`.
+
+Note: The latest linear FieldNet (StarX / RGB NoiseX) and NarrowbandNet (Ha/OIII/SII
+weak-signal NoiseX) weights are already bundled directly inside `sc_astro_siril/weights/`!
 
 Usage:
-  python download_weights.py              # Download all 6 files (.pt + .onnx)
-  python download_weights.py --format pt  # PyTorch weights only (~213 MB)
-  python download_weights.py --format onnx # ONNX weights only (~214 MB)
+  python download_weights.py               # Download all optional .pt + .onnx files
+  python download_weights.py --format pt   # PyTorch weights only
+  python download_weights.py --format onnx # ONNX weights only
 """
 
 from __future__ import annotations
@@ -70,7 +73,7 @@ def download_asset(url: str, dest: Path) -> None:
 
 
 def main(argv: List[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Download SC_Astra v4 pre-trained neural weights.")
+    parser = argparse.ArgumentParser(description="Download SC Astro pre-trained neural weights.")
     parser.add_argument("--repo", default=DEFAULT_REPO, help="GitHub repository (owner/name)")
     parser.add_argument("--tag", default=DEFAULT_TAG, help="GitHub Release tag")
     parser.add_argument(
@@ -94,7 +97,7 @@ def main(argv: List[str] | None = None) -> int:
     if args.format in ("all", "onnx"):
         targets.extend(WEIGHT_FILES["onnx"])
 
-    print(f"[SC_Astra] Downloading {len(targets)} weight files from https://github.com/{args.repo}/releases/tag/{args.tag}")
+    print(f"[SC Astro] Downloading {len(targets)} weight files from https://github.com/{args.repo}/releases/tag/{args.tag}")
     for fname in targets:
         dest = args.models_dir / fname
         if dest.is_file() and dest.stat().st_size > 1_000_000 and not args.force:
@@ -108,7 +111,7 @@ def main(argv: List[str] | None = None) -> int:
             print(f"  [ERR]  Failed to download {url}: {exc}", file=sys.stderr)
             return 1
 
-    print("[SC_Astra] All requested v4 model weights are ready!")
+    print("[SC Astro] All requested model weights are ready!")
     return 0
 
 

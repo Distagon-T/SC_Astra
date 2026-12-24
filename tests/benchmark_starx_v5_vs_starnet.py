@@ -36,9 +36,9 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
 from PyQt6.QtWidgets import QApplication
 
-from rc_astro_siril.architectures import StarXNet, StarXNetV2
-from rc_astro_siril.mtf_tiling import tiled_inference
-from rc_astro_siril.processors import (
+from sc_astro_siril.architectures import StarXNet, StarXNetV2
+from sc_astro_siril.mtf_tiling import tiled_inference
+from sc_astro_siril.processors import (
     StarXParams,
     _compute_macro_lowpass_64px,
     _compute_starx_shelf_contrast,
@@ -46,7 +46,7 @@ from rc_astro_siril.processors import (
     clear_model_cache,
     run_starx,
 )
-from rc_astro_siril.sensor_physics import FILTER_CODES, analyze_fits_context, estimate_local_noise_map
+from sc_astro_siril.sensor_physics import FILTER_CODES, analyze_fits_context, estimate_local_noise_map
 from training.starnet_opensource_pytorch import run_opensource_starnet_stretched
 from training.train_starx_v5 import CHANNEL_SPECS, StarXV5GPUBatchGenerator, load_training_banks
 

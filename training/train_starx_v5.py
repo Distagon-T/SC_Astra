@@ -53,7 +53,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.nn.utils import spectral_norm
 
-from rc_astro_siril.architectures import StarXNetV2
+from sc_astro_siril.architectures import StarXNetV2
 from training.forward_degradation import (
     _gpu_gaussian_blur,
     apply_asi294mm_nxt_ai3_noise_gpu,
@@ -900,7 +900,7 @@ def main() -> int:
     onnx_ok = export_onnx_model(ema_model, in_ch=4, onnx_path=best_onnx, device=device)
 
     report = {
-        "model": "StarXNetV2 (SC_Astra StarX v5)",
+        "model": "StarXNetV2 (SC Astro StarX v5)",
         "total_steps": total_steps,
         "stage1_steps_256": args.stage1_steps,
         "stage2_steps_384": args.stage2_steps,

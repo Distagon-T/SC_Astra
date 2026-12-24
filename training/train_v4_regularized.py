@@ -47,7 +47,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from rc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
+from sc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
 from training.forward_degradation import (
     GPUTrainingBatchGenerator,
     _gpu_gaussian_blur,

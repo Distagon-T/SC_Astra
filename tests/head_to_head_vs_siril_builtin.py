@@ -47,8 +47,8 @@ from PyQt6.QtGui import (
     QPen,
 )
 
-from rc_astro_siril.mtf_tiling import mtf_stretch
-from rc_astro_siril.processors import (
+from sc_astro_siril.mtf_tiling import mtf_stretch
+from sc_astro_siril.processors import (
     BlurXParams,
     NoiseXParams,
     StarXParams,
@@ -56,8 +56,8 @@ from rc_astro_siril.processors import (
     run_noisex,
     run_starx,
 )
-from rc_astro_siril.psf_estimator import estimate_psf_field
-from rc_astro_siril.sensor_physics import simulate_asi294mm_stack
+from sc_astro_siril.psf_estimator import estimate_psf_field
+from sc_astro_siril.sensor_physics import simulate_asi294mm_stack
 from tests.benchmark_and_siril_e2e import robust_bg_sigma
 from tests.official_nasa_gaia_benchmark import calc_pearson_ssim_proxy, calc_psnr, stretch_to_linear_astro
 from tests.rc_scale_120_benchmark import stretch_with_ref_state
@@ -696,7 +696,7 @@ def main() -> None:
     s_siril_native_sl = (1.0 - native_star_mask) * hh_ref_s + native_star_mask * grey_opening(s_fmed_full, size=(9, 9))
 
     # 3) Run OUR `RC_StarXTerminator v3` via real `siril-cli.exe`!
-    sxt_script = (ROOT / "siril_plugins" / "RC_StarXTerminator.py").as_posix()
+    sxt_script = (ROOT / "siril_plugins" / "SC_Astro_Studio.py").as_posix()
     run_siril_ssf(work, [
         "load star_in.fit",
         f'pyscript "{sxt_script}" --apply --generate-stars',

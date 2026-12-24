@@ -4,12 +4,12 @@ import unittest
 import numpy as np
 import torch
 
-from rc_astro_siril.field_halo import residual_halos
-from rc_astro_siril.field_optics import wings
-from rc_astro_siril.field_refine import fill, refine
-from rc_astro_siril.field_rgb import FieldNet
-from rc_astro_siril.ic434 import reduce_flux
-from rc_astro_siril.ic434_mono import post_mono
+from sc_astro_siril.field_halo import residual_halos
+from sc_astro_siril.field_optics import wings
+from sc_astro_siril.field_refine import fill, refine
+from sc_astro_siril.field_rgb import FieldNet
+from sc_astro_siril.ic434 import reduce_flux
+from sc_astro_siril.ic434_mono import post_mono
 
 
 class FieldTests(unittest.TestCase):

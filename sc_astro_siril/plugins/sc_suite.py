@@ -2,18 +2,18 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RC Astro Narrowband Suite — Unified 4-Tab Flagship Workstation for Siril 1.4.6
+SC Astro Narrowband Suite — Unified 4-Tab Flagship Workstation for Siril 1.4.6
 ==============================================================================
 Combines BlurXTerminator, StarXTerminator, NoiseXTerminator, and the 1-Click
 Narrowband Pipeline (BXT -> SXT -> NXT) tailored for ZWO ASI294MM Pro (IMX492)
 monochrome Ha / OIII / SII & SHO / HOO deep-sky astrophotography.
 
 Execution Modes:
-  1. Siril 1.4.6 Interactive 4-Tab PyQt6 Flagship GUI (Scripts -> RC_Astro_Narrowband_Suite)
+  1. Siril 1.4.6 Interactive 4-Tab PyQt6 Flagship GUI (Scripts -> SC_Astro_Studio)
   2. Siril 1.4.6 Headless / pyscript CLI:
-       pyscript RC_Astro_Narrowband_Suite.py --apply --steps bxt,sxt,nxt
+       pyscript SC_Astro_Studio.py --apply --steps bxt,sxt,nxt
   3. Standalone FITS Batch Pipeline CLI:
-       python RC_Astro_Narrowband_Suite.py --input in.fit --output out.fit --stars-output stars.fit
+       python SC_Astro_Studio.py --input in.fit --output out.fit --stars-output stars.fit
 """
 
 from __future__ import annotations
@@ -31,10 +31,12 @@ from typing import Any, Dict, List, Optional, Tuple
 # 1. CRITICAL ENVIRONMENT & DISK BOOTSTRAP (Zero C: drive downloads/temp!)
 # ---------------------------------------------------------------------------
 sys.dont_write_bytecode = True
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 _THIS_FILE = Path(__file__).resolve()
 _PLUGINS_DIR = _THIS_FILE.parent
-_REPO_ROOT = _PLUGINS_DIR.parent
+_REPO_ROOT = _PLUGINS_DIR.parent.parent
 _ADDON_ROOT = (
     Path(r"E:\myAstraAddon")
     if (sys.platform == "win32" and Path(r"E:\myAstraAddon").exists())
@@ -82,8 +84,8 @@ except Exception:
     s = None  # type: ignore
 
 try:
-    from rc_astro_siril.sensor_physics import FITSContext, analyze_fits_context
-    from rc_astro_siril.processors import (
+    from sc_astro_siril.sensor_physics import FITSContext, analyze_fits_context
+    from sc_astro_siril.processors import (
         BlurXParams,
         NoiseXParams,
         StarXParams,
@@ -107,15 +109,15 @@ except Exception as _exc:
     run_starx = None  # type: ignore
     _RC_IMPORT_ERROR = _exc
 
-import RC_BlurXTerminator as mod_bxt
-import RC_NoiseXTerminator as mod_nxt
-import RC_StarXTerminator as mod_sxt
+from sc_astro_siril.plugins import sc_blurx as mod_bxt
+from sc_astro_siril.plugins import sc_noisex as mod_nxt
+from sc_astro_siril.plugins import sc_starx as mod_sxt
 
 VERSION = "1.0.0"
 
-UNDO_BXT_SUITE = "RC Suite 1: BlurXTerminator NB"   # <= 70 bytes
-UNDO_SXT_SUITE = "RC Suite 2: StarXTerminator NB"   # <= 70 bytes
-UNDO_NXT_SUITE = "RC Suite 3: NoiseXTerminator NB"  # <= 70 bytes
+UNDO_BXT_SUITE = "SC Suite 1: BlurXTerminator NB"   # <= 70 bytes
+UNDO_SXT_SUITE = "SC Suite 2: StarXTerminator NB"   # <= 70 bytes
+UNDO_NXT_SUITE = "SC Suite 3: NoiseXTerminator NB"  # <= 70 bytes
 
 # ---------------------------------------------------------------------------
 # 1-Click Narrowband Pipeline Workflow Presets (ZWO ASI294MM Pro)
@@ -208,7 +210,7 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
 def _require_rc_backend() -> None:
     if _RC_IMPORT_ERROR is not None or run_blurx is None or run_starx is None or run_noisex is None:
         raise RuntimeError(
-            f"无法加载 rc_astro_siril 核心包 (Failed to import rc_astro_siril): {_RC_IMPORT_ERROR}"
+            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_RC_IMPORT_ERROR}"
         )
 
 
@@ -234,8 +236,8 @@ def recommend_suite_workflow_for_context(ctx: Any) -> str:
 # ---------------------------------------------------------------------------
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="RC_Astro_Narrowband_Suite.py",
-        description="RC Astro Narrowband Suite — 1-Click BXT -> SXT -> NXT Pipeline for Siril 1.4.6",
+        prog="SC_Astro_Studio.py",
+        description="SC Astro Narrowband Suite — 1-Click BXT -> SXT -> NXT Pipeline for Siril 1.4.6",
     )
     p.add_argument("--input", "-i", type=str, default=None, help="Standalone input FITS path")
     p.add_argument("--output", "-o", type=str, default=None, help="Standalone final output FITS path")
@@ -253,7 +255,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="output_dir",
         type=str,
         default=None,
-        help="Batch mode: output directory (defaults to <batch-dir>/sc_astra_out)",
+        help="Batch mode: output directory (defaults to <batch-dir>/sc_astro_out)",
     )
     p.add_argument(
         "--by-suffix",
@@ -328,6 +330,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--halo-suppression", type=float, default=None)
     p.add_argument("--large-overlap", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--hot-pixel-rts-clean", action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument("--narrowband-model", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--denoise", type=float, default=None)
     p.add_argument("--recombine", action="store_true", default=None)
     p.add_argument("--shrink-strength", type=float, default=None)
@@ -412,6 +415,8 @@ def build_pipeline_config_from_args(
         sxt_p.large_overlap = args.large_overlap
     if args.hot_pixel_rts_clean is not None:
         nxt_p.hot_pixel_rts_clean = args.hot_pixel_rts_clean
+    if args.narrowband_model is not None:
+        nxt_p.narrowband_model = args.narrowband_model
     if args.denoise is not None:
         nxt_p.denoise = float(np.clip(args.denoise, 0.0, 1.0))
     if args.detail is not None:
@@ -464,6 +469,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "halo_suppression",
         "large_overlap",
         "hot_pixel_rts_clean",
+        "narrowband_model",
         "denoise",
         "detail",
         "chroma_denoise",
@@ -482,7 +488,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
 
 def run_batch_cli(args: argparse.Namespace) -> int:
     _require_rc_backend()
-    from rc_astro_siril.batch_runner import (
+    from sc_astro_siril.batch_runner import (
         build_batch_plan,
         discover_batch_fits_files,
         execute_batch_jobs,
@@ -492,11 +498,11 @@ def run_batch_cli(args: argparse.Namespace) -> int:
     src = args.batch_dir
     files = discover_batch_fits_files([src], extensions=exts)
     if not files:
-        print(f"[SC_Astra Batch] 未在 '{src}' 中找到匹配的 FITS 文件 ({exts}).", file=sys.stderr)
+        print(f"[SC Astro Batch] 未在 '{src}' 中找到匹配的 FITS 文件 ({exts}).", file=sys.stderr)
         return 1
 
     base_dir = Path(src) if Path(src).is_dir() else files[0].parent
-    out_dir = Path(args.output_dir) if args.output_dir else (base_dir / "sc_astra_out")
+    out_dir = Path(args.output_dir) if args.output_dir else (base_dir / "sc_astro_out")
 
     stages, u_bxt, u_sxt, u_nxt = build_pipeline_config_from_args(args, ctx=None)
     use_gpu = True if args.use_gpu is None else bool(args.use_gpu)
@@ -514,7 +520,7 @@ def run_batch_cli(args: argparse.Namespace) -> int:
     )
 
     mode_str = "按文件后缀匹配通道 + 通用均衡兜底" if args.by_suffix else "统一参数模式"
-    print(f"[SC_Astra Batch] 共扫描到 {len(jobs)} 个文件 | 模式: {mode_str} | 阶段: {' -> '.join(stages).upper()}")
+    print(f"[SC Astro Batch] 共扫描到 {len(jobs)} 个文件 | 模式: {mode_str} | 阶段: {' -> '.join(stages).upper()}")
     for idx, jb in enumerate(jobs, start=1):
         print(f"  [{idx:02d}] {jb.input_path.name:<32} 后缀={jb.matched_suffix:<10} -> 策略={jb.channel_key:<10} -> {jb.output_path.name}")
 
@@ -523,7 +529,7 @@ def run_batch_cli(args: argparse.Namespace) -> int:
         jobs,
         progress_cb=lambda j_i, tot, msg, frac: print(f"  ({int(frac*100):3d}%) {msg}"),
     )
-    print(f"[SC_Astra Batch] 全部完成: {len(results)}/{len(jobs)} 个文件 ({time.perf_counter() - t0:.2f}s) -> {out_dir}")
+    print(f"[SC Astro Batch] 全部完成: {len(results)}/{len(jobs)} 个文件 ({time.perf_counter() - t0:.2f}s) -> {out_dir}")
     return 0
 
 
@@ -545,13 +551,13 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
     stages, bxt_p, sxt_p, nxt_p = build_pipeline_config_from_args(args, ctx=ctx)
 
     print(
-        f"[RC Narrowband Suite] Pipeline {' -> '.join(st.upper() for st in stages)} | "
+        f"[SC Astro Suite] Pipeline {' -> '.join(st.upper() for st in stages)} | "
         f"Input: {args.input} ({pixels.shape}) | Sensor: {ctx.camera} | Filter: {ctx.filter_name}"
     )
 
     cur = pixels
     stars_saved: Optional[str] = None
-    from rc_astro_siril.processors import plan_field_stages, recompose_image
+    from sc_astro_siril.processors import plan_field_stages, recompose_image
     requested = sxt_p
     stages, sxt_p = plan_field_stages(stages, requested)
     n_stages = len(stages)
@@ -580,7 +586,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
                     stars_saved,
                     out_stars,
                     header=header,
-                    history_note=f"RC Astro Narrowband Suite v{VERSION}: deconvolved star layer",
+                    history_note=f"SC Astro Narrowband Suite v{VERSION}: deconvolved star layer",
                 )
             ctx = analyze_fits_context(cur, header_dict=hdr_dict)
         elif stage == "compose":
@@ -595,13 +601,13 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
         args.output,
         out_arr,
         header=header,
-        history_note=(f"SC_Astra pipeline={'->'.join(stages)} "
+        history_note=(f"SC Astro pipeline={'->'.join(stages)} "
                       f"recompose={requested.recombine} shrink={sxt_p.shrink_strength}"),
     )
     dt = time.perf_counter() - t0
-    print(f"[RC Narrowband Suite] Pipeline Complete -> {args.output} ({dt:.2f}s)")
+    print(f"[SC Astro Suite] Pipeline Complete -> {args.output} ({dt:.2f}s)")
     if stars_saved:
-        print(f"[RC Narrowband Suite] Saved Stars Layer -> {stars_saved}")
+        print(f"[SC Astro Suite] Saved Stars Layer -> {stars_saved}")
     return 0
 
 
@@ -609,7 +615,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
     _require_rc_backend()
     if not siril.is_image_loaded():
         siril.log(
-            "[RC Narrowband Suite] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
+            "[SC Astro Suite] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
             s.LogColor.RED,
         )
         return 1
@@ -630,12 +636,12 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
     stages, bxt_p, sxt_p, nxt_p = build_pipeline_config_from_args(args, ctx=ctx)
 
     siril.log(
-        f"[RC Narrowband Suite] 启动窄带流水线 ({' -> '.join(st.upper() for st in stages)}) | "
+        f"[SC Astro Suite] 启动窄带流水线 ({' -> '.join(st.upper() for st in stages)}) | "
         f"{ctx.camera} | {ctx.filter_name}",
         s.LogColor.BLUE,
     )
 
-    from rc_astro_siril.processors import plan_field_stages, recompose_image
+    from sc_astro_siril.processors import plan_field_stages, recompose_image
     requested = sxt_p
     stages, sxt_p = plan_field_stages(stages, requested)
     n_stages = len(stages)
@@ -689,7 +695,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
             elif stage == "compose":
                 cur, _ = recompose_image(cur, stars_arr, requested)
                 with siril.image_lock():
-                    siril.undo_save_state("SC_Astra Recompose")
+                    siril.undo_save_state("SC Astro Recompose")
                     siril.set_image_pixeldata(cur)
             elif stage == "nxt":
                 cur, _ = run_noisex(
@@ -702,7 +708,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
 
         dt = time.perf_counter() - t0
         siril.log(
-            f"[RC Narrowband Suite] 一键窄带流水线全部完成 ({dt:.2f}s)! 每个阶段均已建立独立撤销点。",
+            f"[SC Astro Suite] 一键窄带流水线全部完成 ({dt:.2f}s)! 每个阶段均已建立独立撤销点。",
             s.LogColor.GREEN,
         )
         return 0
@@ -722,7 +728,7 @@ def launch_siril_gui(
     lang: Optional[str] = None,
 ) -> int:
     _require_rc_backend()
-    from rc_astro_siril.studio_ui import launch_nebula_glass_studio
+    from sc_astro_siril.studio_ui import launch_nebula_glass_studio
 
     return launch_nebula_glass_studio(
         siril_iface=siril,
@@ -918,7 +924,7 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
             self._last_pipe_prog_t: float = 0.0
 
             self.setWindowTitle(
-                f"RC Astro Narrowband Suite v{VERSION} — 窄带全流程 AI 工作站 (ZWO ASI294MM Pro Flagship)"
+                f"SC Astro Narrowband Suite v{VERSION} — 窄带全流程 AI 工作站 (ZWO ASI294MM Pro Flagship)"
             )
             self.setMinimumWidth(730)
 
@@ -933,7 +939,7 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
             hdr = QHBoxLayout()
             t_col = QVBoxLayout()
             t_col.setSpacing(2)
-            t_lbl = QLabel("🚀 RC Astro Narrowband Suite — 窄带深空 AI 旗舰工作站")
+            t_lbl = QLabel("🚀 SC Astro Narrowband Suite — 窄带深空 AI 旗舰工作站")
             t_lbl.setObjectName("TitleBanner")
             sub_lbl = QLabel(
                 "BlurXTerminator  •  StarXTerminator  •  NoiseXTerminator  •  1-Click Narrowband Pipeline (Siril 1.4.6)"
@@ -1324,7 +1330,7 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
                 if not silent:
                     self.progress_bar.setValue(0)
                     self.progress_bar.setFormat("已恢复原图 / Original Image Restored")
-                    self.siril.log("[RC Narrowband Suite] 已恢复预览前原图。", s.LogColor.BLUE)
+                    self.siril.log("[SC Astro Suite] 已恢复预览前原图。", s.LogColor.BLUE)
             except Exception as exc:
                 if not silent:
                     QMessageBox.warning(self, "恢复原图失败", f"无法写回 Siril:\n{exc}")
@@ -1444,7 +1450,7 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
                 "sxt": UNDO_SXT_SUITE if self._pipeline_total > 1 else mod_sxt.UNDO_LABEL,
                 "nxt": UNDO_NXT_SUITE if self._pipeline_total > 1 else mod_nxt.UNDO_LABEL,
             }
-            undo_title = undo_map.get(st, "RC Astro Suite NB")
+            undo_title = undo_map.get(st, "SC Astro Suite NB")
 
             try:
                 with self.siril.image_lock():
@@ -1478,7 +1484,7 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
                 self._refresh_telemetry_labels()
 
                 self.siril.log(
-                    f"[RC Narrowband Suite] 阶段 [{st.upper()}] 已完成 ({elapsed:.2f}s) | Undo: {undo_title}",
+                    f"[SC Astro Suite] 阶段 [{st.upper()}] 已完成 ({elapsed:.2f}s) | Undo: {undo_title}",
                     s.LogColor.GREEN,
                 )
             except Exception as exc:
@@ -1503,7 +1509,7 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
             self._set_busy_ui(False)
             self.progress_bar.setValue(0)
             self.progress_bar.setFormat("⏹ 已取消处理 / Cancelled")
-            self.siril.log("[RC Narrowband Suite] 用户已取消流水线。", s.LogColor.SALMON)
+            self.siril.log("[SC Astro Suite] 用户已取消流水线。", s.LogColor.SALMON)
 
         def _on_worker_failed(self, err_msg: str, tb_str: str) -> None:
             self._pipeline_queue.clear()
@@ -1514,10 +1520,10 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
             self._set_busy_ui(False)
             self.progress_bar.setValue(0)
             self.progress_bar.setFormat("❌ 处理出错 / Error")
-            self.siril.log(f"[RC Narrowband Suite] Error: {err_msg}", s.LogColor.RED)
+            self.siril.log(f"[SC Astro Suite] Error: {err_msg}", s.LogColor.RED)
             QMessageBox.critical(
                 self,
-                "RC Astro Narrowband Suite 错误",
+                "SC Astro Narrowband Suite 错误",
                 f"阶段执行出错:\n{err_msg}\n\n详细信息:\n{tb_str[-800:]}",
             )
 
@@ -1536,11 +1542,11 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setApplicationName("RC Astro Narrowband Suite")
+    app.setApplicationName("SC Astro Narrowband Suite")
 
     if not siril.is_image_loaded():
         siril.log(
-            "[RC Narrowband Suite] 请先在 Siril 中打开一幅 FITS 图像后再启动工作站 (No image loaded).",
+            "[SC Astro Suite] 请先在 Siril 中打开一幅 FITS 图像后再启动工作站 (No image loaded).",
             s.LogColor.SALMON,
         )
         msg = QMessageBox()
@@ -1549,8 +1555,8 @@ def _legacy_launch_siril_gui(siril: Any) -> int:
         msg.setWindowTitle("未加载图像 / No Image Loaded")
         msg.setText(
             "当前 Siril 中未加载任何图像。\n"
-            "请先在 Siril 中打开一幅单帧 FITS 图像（如 ASI294MM Pro 窄带线性堆栈 .fit），然后再启动 RC Astro 窄带工作站。\n\n"
-            "Please open a FITS image in Siril before launching RC Astro Narrowband Suite."
+            "请先在 Siril 中打开一幅单帧 FITS 图像（如 ASI294MM Pro 窄带线性堆栈 .fit），然后再启动 SC Astro 窄带工作站。\n\n"
+            "Please open a FITS image in Siril before launching SC Astro Narrowband Suite."
         )
         msg.exec()
         return 0
@@ -1573,10 +1579,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not args.input and not args.output and not args.batch_dir:
             parser.print_help()
             print(
-                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> RC_Astro_Narrowband_Suite] 中点击即可启动 SC_Astra Studio 旗舰界面；\n"
-                "桌面独立启动 GUI: python RC_Astro_Narrowband_Suite.py --gui [--input <in.fit>]\n"
-                "单文件命令行处理: python RC_Astro_Narrowband_Suite.py --input <in.fit> --output <out.fit>\n"
-                "按文件后缀批量处理: python RC_Astro_Narrowband_Suite.py --batch-dir <dir> [--output-dir <out_dir>] [--by-suffix | --uniform]"
+                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> SC_Astro_Studio] 中点击即可启动 SC Astro Studio 旗舰界面；\n"
+                "桌面独立启动 GUI: python SC_Astro_Studio.py --gui [--input <in.fit>]\n"
+                "单文件命令行处理: python SC_Astro_Studio.py --input <in.fit> --output <out.fit>\n"
+                "按文件后缀批量处理: python SC_Astro_Studio.py --batch-dir <dir> [--output-dir <out_dir>] [--by-suffix | --uniform]"
             )
             return 0
         return run_standalone_cli(args)

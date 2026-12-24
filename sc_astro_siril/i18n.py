@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-SC_Astra Internationalization (i18n) Engine — Full English (EN) & Chinese (ZH) Support
+SC Astro Internationalization (i18n) Engine — Full English (EN) & Chinese (ZH) Support
 ======================================================================================
 Provides:
   - Automatic locale & Siril language detection (defaulting to English on international systems)
-  - Persistent user language preference (`models/.sc_astra_prefs.json`)
-  - Complete bilingual translation tables for NebulaGlass AI Studio v4, embedded tool panels,
+  - Persistent user language preference (`models/.sc_astro_prefs.json`)
+  - Complete bilingual translation tables for SC Astro Studio, embedded tool panels,
     preset dropdowns, 11-channel deconvolution reference matrix, and Batch queue table.
 """
 
@@ -22,20 +22,22 @@ def _prefs_file_path() -> Path:
     pkg_root = Path(__file__).resolve().parent.parent
     models_dir = pkg_root / "models"
     if models_dir.is_dir():
-        return models_dir / ".sc_astra_prefs.json"
-    return Path.home() / ".sc_astra_prefs.json"
+        return models_dir / ".sc_astro_prefs.json"
+    return Path.home() / ".sc_astro_prefs.json"
 
 
 def load_saved_language() -> Optional[str]:
     fp = _prefs_file_path()
-    if fp.is_file():
-        try:
-            data = json.loads(fp.read_text(encoding="utf-8"))
-            lang = str(data.get("lang", "")).strip().lower()
-            if lang in ("en", "zh"):
-                return lang
-        except Exception:
-            pass
+    candidates = [fp, fp.with_name(".sc_astra_prefs.json")]
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                lang = str(data.get("lang", "")).strip().lower()
+                if lang in ("en", "zh"):
+                    return lang
+            except Exception:
+                pass
     return None
 
 
@@ -68,7 +70,7 @@ def resolve_initial_language(explicit_lang: Optional[str] = None, siril_iface: A
     if explicit_lang and str(explicit_lang).strip().lower() in ("en", "zh"):
         return str(explicit_lang).strip().lower()
 
-    env_lang = os.environ.get("SC_ASTRA_LANG", "").strip().lower()
+    env_lang = (os.environ.get("SC_ASTRO_LANG") or os.environ.get("SC_ASTRA_LANG") or "").strip().lower()
     if env_lang.startswith("en"):
         return "en"
     if env_lang.startswith("zh") or env_lang.startswith("cn"):

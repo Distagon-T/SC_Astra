@@ -55,7 +55,7 @@ def post_mono(raw, denoised, sky, device='cuda'):
 def save_mono(data, header, channel, output):
     output.mkdir(exist_ok=True, parents=True)
     d, s, t = data
-    logs = [f'SC_Astra {channel} / NoiseX NB v1 and StarX NB v2.',
+    logs = [f'SC Astro {channel} / NoiseX NB v1 and StarX NB v2.',
             'Soft core repair. Original bright cores preserved for recomposition.']
     for label, img in [('denoised',d+s), ('starless',d), ('stars',s), ('recombined',d+t)]:
         write_product(output / f'{channel}_{label}.fit', img, header, logs+['Linear output: '+label])

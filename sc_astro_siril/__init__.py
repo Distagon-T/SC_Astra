@@ -1,12 +1,19 @@
-"""SC_Astra — Open-Source Narrowband Deep-Sky AI Suite for Siril 1.4 (`rc_astro_siril`).
+"""SC Astro — Open-Source Deep-Sky AI Suite for Siril 1.4 (`sc_astro_siril`).
 
 Core physics, invertible MTF + zero-seam tiling, spatially-varying elliptical
-Moffat PSF estimator, NAFNet neural architectures, NebulaGlass Studio UI, and
-high-level BlurX / NoiseX / StarX processors tailored for ZWO ASI294MM Pro
-(Sony IMX492) narrowband imaging across Windows CUDA and macOS Apple Silicon.
+Moffat PSF estimator, linear FieldNet & NarrowbandNet, NAFNet neural architectures,
+NebulaGlass Studio UI, and high-level BlurX / StarX / NoiseX processors tailored for
+ZWO ASI294MM Pro (Sony IMX492) narrowband & broadband imaging across Windows CUDA
+and macOS Apple Silicon (M1 / M2 / M3 / M4).
 """
 
 from __future__ import annotations
+
+import os
+import sys
+
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 from .i18n import (
     canonical_preset_key,

@@ -48,16 +48,29 @@ def encode(x):
     return torch.asinh(x * 0.5)
 
 
+def _resolve_field_device(device=None):
+    if device is not None:
+        return str(device)
+    if torch.cuda.is_available():
+        return 'cuda'
+    mps = getattr(getattr(torch, 'backends', None), 'mps', None)
+    if mps is not None and mps.is_built() and mps.is_available():
+        return 'mps'
+    return 'cpu'
+
+
 @torch.inference_mode()
-def estimate(rgb, weights, device='cuda', tile=768, orientations=8):
+def estimate(rgb, weights, device=None, tile=768, orientations=8):
     """Discard a full context margin. Each pixel sees the same 16 px pooling phase."""
     if tile % 16 or orientations not in (1, 4, 8):
         raise ValueError('Use tiles divisible by 16 and 1, 4 or 8 orientations')
+    device = _resolve_field_device(device)
     model = FieldNet()
     state = torch.load(weights, map_location='cpu', weights_only=True)
     model.load_state_dict(state['model'])
-    model.eval().to(device, memory_format=torch.channels_last)
-    print('Using trained step', state['step'], flush=True)
+    use_channels_last = str(device).startswith('cuda')
+    model.eval().to(device, memory_format=torch.channels_last if use_channels_last else torch.contiguous_format)
+    print('Using trained step', state['step'], 'on', device, flush=True)
     h, w = rgb.shape[-2:]
     border = 128
     image = np.pad(rgb, ((0, 0), (border, border + (-h) % 16),
@@ -71,12 +84,15 @@ def estimate(rgb, weights, device='cuda', tile=768, orientations=8):
             pred = torch.zeros_like(a)
             for k in range(orientations):
                 b = a.flip(3) if k >= 4 else a
-                b = b.rot90(k % 4, (2, 3)).contiguous(memory_format=torch.channels_last)
-                with torch.autocast('cuda', enabled=str(device).startswith('cuda')):
+                b = b.rot90(k % 4, (2, 3))
+                b = b.contiguous(memory_format=torch.channels_last) if use_channels_last else b.contiguous()
+                with torch.autocast('cuda', enabled=use_channels_last):
                     p = model(b).rot90(-k % 4, (2, 3))
                 pred += p.flip(3) if k >= 4 else p
             out = (pred / orientations).clamp(-2, 5).sinh() * 2
             dest = result[:, y:y+tile, x:x+tile]
             dest[:] = out[0, :, border:border+dest.shape[1], border:border+dest.shape[2]].cpu().numpy()
         print('Diffuse estimate', min(h, y+tile), '/', h, flush=True)
+    if device == 'mps' and hasattr(torch, 'mps') and hasattr(torch.mps, 'empty_cache'):
+        torch.mps.empty_cache()
     return result

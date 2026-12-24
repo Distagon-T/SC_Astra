@@ -15,9 +15,10 @@ venv/
 .pip_cache/
 .tmp/
 
-# Large astronomical datasets, FITS banks, and training checkpoints
+# Large astronomical datasets, FITS banks, local outputs, and training checkpoints
 datasets/
 checkpoints/
+outputs/
 tests/siril_e2e_workdir/
 tests/vs_siril_workdir/
 *.fit
@@ -27,11 +28,12 @@ tests/vs_siril_workdir/
 *.npy
 *.bak
 
-# Large trained neural weights (>50MB each) are hosted on GitHub Releases (`v4.0.0`)
-# Run `python download_weights.py` to fetch all v4 .pt and .onnx weights automatically!
+# Large legacy v4 weights (>50MB each) are hosted on GitHub Releases (`v4.0.0`)
+# Run `python download_weights.py` to fetch optional legacy/BlurX weights!
 models/*.pt
 models/*.onnx
 models/.sc_astra_prefs.json
+models/.sc_astro_prefs.json
 models/previews/
 
 # OS & editor files

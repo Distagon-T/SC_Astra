@@ -2,37 +2,39 @@
   🌐 <b>Language / 语言</b>: <b>English</b> | <a href="README_CN.md">简体中文 (Chinese)</a>
 </p>
 
-# ✦ SC_Astra — Open-Source Deep-Sky AI Suite for Siril 1.4
+# ✦ SC Astro — Open-Source Deep-Sky AI Suite for Siril 1.4
 
-**Linear processing update**　The [StarX and NoiseX panels](docs/FieldNet.md) work independently on RGB and mono Ha, SII and OIII. In the pipeline, select StarX and NoiseX to separate stars first and denoise the starless image. Preview once, enable recomposition and adjust the shrink slider. Exported stars retain their original strength. Earlier benchmarks apply only to the named models.
+> **Tribute to [RC Astro](https://www.rc-astro.com/)**: **SC Astro** is built in tribute to **Russell Croman (RC Astro)**, whose pioneering `BlurXTerminator`, `StarXTerminator`, and `NoiseXTerminator` tools reshaped modern deep-sky astrophotography workflows. **SC Astro** is a 100% independent open-source implementation created natively for **Siril 1.4** (`Windows CUDA` & `macOS Apple Silicon M1–M4`) with all neural architectures and weights trained independently from scratch.
+
+**Linear `FieldNet` & Weak-Signal `NarrowbandNet` Update** — The unified single-entry **[SC_Astro_Studio.py](siril_plugins/SC_Astro_Studio.py)** workstation bundles our latest linear [StarX (`FieldNet`) and Weak-Signal Narrowband NoiseX (`NarrowbandNet`)](docs/FieldNet.md) models directly inside `sc_astro_siril/weights/` (both PyTorch `.pt` for CUDA / Apple Silicon Metal MPS FP32 and ONNX `.onnx` for Apple CoreML MLProgram / DirectML / CPU). In `Pipeline`, enable `StarX` + `NoiseX` to separate stars linearly, suppress `OIII` / `SII` / `Ha` `AutoStretch` background mottling (`10.4×–19.9×` cleaner `8–16 px` `OIII` sky with crisp faint filaments), and dial live star-reduction recomposition interactively.
 
 <p align="center">
   <b>Full-Stack Open-Source Deep-Learning Astrophotography Suite for Siril 1.4 (Narrowband & Broadband LRGB)</b><br/>
-  Spatially-Variant PSF Deconvolution (BlurX) • Sensor-Physics Denoising (NoiseX) • Gaia-Supervised Star Removal (StarX) • NebulaGlass AI Studio
+  Single Siril Entry (`SC_Astro_Studio.py`) • PSF Deconvolution (BlurX) • Linear Star Removal & Shrinking (StarX) • Weak-Signal Narrowband & RGB Denoising (NoiseX)
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v4.0.0-00e5ff?style=flat-square" alt="Version"/>
-  <img src="https://img.shields.io/badge/Siril-1.4.x_Native_Python-38bdf8?style=flat-square" alt="Siril"/>
-  <img src="https://img.shields.io/badge/Acceleration-NVIDIA_CUDA_FP16_%7C_Apple_M1--M4_MPS_%2F_CoreML-7c4dff?style=flat-square" alt="Acceleration"/>
+  <img src="https://img.shields.io/badge/Version-v4.1.0-00e5ff?style=flat-square" alt="Version"/>
+  <img src="https://img.shields.io/badge/Siril-1.4.x_Single_Plugin-38bdf8?style=flat-square" alt="Siril"/>
+  <img src="https://img.shields.io/badge/Acceleration-NVIDIA_CUDA_%7C_Apple_M1--M4_MPS_FP32_%2F_CoreML-7c4dff?style=flat-square" alt="Acceleration"/>
   <img src="https://img.shields.io/badge/Training_Scale-1%2C865_FITS_%7C_400%2C400%2B_Tiles-00e676?style=flat-square" alt="Scale"/>
   <img src="https://img.shields.io/badge/UI_Languages-English_%7C_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-38bdf8?style=flat-square" alt="Languages"/>
   <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-f59e0b?style=flat-square" alt="License"/>
 </p>
 
-**SC_Astra** is a 100% open-source deep-learning astrophotography workstation built natively for **Siril 1.4** across **Windows (NVIDIA CUDA / DirectML / CPU)** and **macOS Apple Silicon (`M1 / M2 / M3 / M4` Metal MPS & CoreML ANE)**. Originally engineered around monochrome cooled CMOS narrowband imaging (**ZWO ASI294MM Pro / Sony IMX492**, `Ha 656.3nm` / `OIII 500.7nm` / `SII 672.4nm` / `SHO` / `HOO`), SC_Astra v4 scales seamlessly across **universal monochrome stacks and broadband `L / R / G / B / RGB` astrophotography**:
+**SC Astro** is a 100% open-source deep-learning astrophotography workstation built natively for **Siril 1.4** across **Windows (NVIDIA CUDA / DirectML / CPU)** and **macOS Apple Silicon (`M1 / M2 / M3 / M4` Metal MPS & CoreML MLProgram ANE)**. Originally engineered around monochrome cooled CMOS narrowband imaging (**ZWO ASI294MM Pro / Sony IMX492**, `Ha 656.3nm` / `OIII 500.7nm` / `SII 672.4nm` / `SHO` / `HOO`), **SC Astro** scales seamlessly across **universal monochrome stacks and broadband `L / R / G / B / RGB` astrophotography**:
 
-- **✦ `BlurXTerminator` (`BlurXNet`, 13.44M params)**: Fits a spatially-variant `3×3` elliptical Moffat PSF field across the frame to correct off-axis coma, trefoil, and guiding elongation, tighten bloated `OIII` filter halos, and recover crisp Bok globules and dust pillars with an asymmetric dark-ringing ("panda-eye") guard. Includes **Broadband `L / R / G / B / RGB` Polychromatic Star-FWHM Alignment** (converging R/G/B star profiles to the sharpest channel to eliminate blue/violet chromatic fringes while preserving true `B–V` blackbody star colors) plus an embedded **11-channel interactive reference & 1-click preset matrix**.
-- **★ `StarXTerminator v5` (`StarXNetV2`, 23.36M params)**: StarNetV2-inspired 4-channel conditioned (`[stretched_img, macro_bg_64px, local_shelf_contrast, channel_code]`) full-context `PyramidHaloContextBlock` network trained with an 8-scale astronomical perceptual cGAN + 88 physically star-free Far-IR thermal dust FITS (`IRIS / AKARI / Planck`). Eliminates both MTF-compressed star "measles" on bright `Ha` emission curtains and `300 px` eccentric narrowband dielectric filter reflection ghost disks without dark punch-out craters—surpassing official Open-Source StarNet across all 6 channels (`Ha, OIII, SII, R, G, B`) by **`+7.88 dB` mean PSNR (`+5.78` to `+9.35 dB`)** while automatically exporting `stars_<stem>.fit` (`Linear` $S = I - N$ or `Unscreen` $S = (I - N)/(1 - N)$) and embedding a **9-row 6-channel interactive reference matrix**.
-- **◆ `NoiseXTerminator` (`NoiseXNet`, 20.95M params)**: Conditioned on empirical Sony IMX492 OEM quantum efficiency curves, Gain-120 HCG read-noise step physics, star-preserving Random Telegraph Signal (RTS) warm-pixel pre-filtering, and `2× Drizzle` spatially-correlated noise modeling—eliminating mottled "orange-peel" noise while preserving ultra-faint `OIII` outer shells and `SII` shock filaments. Includes **Broadband `L / R / G / B` wavelength priors & 3-Channel `RGB` Luminance–Chrominance (`Rec.709 Y/Cb/Cr`) Decoupled Denoising** (`chroma_denoise`, including a `Chroma-Only` 100%-luma mode) that erases OSC/Drizzle green-magenta-blue color blotches with zero SPCC background color shift and 100% `B–V` star-color retention, plus an embedded **10-channel interactive reference matrix**.
-- **▶ `NebulaGlass AI Studio v4` Workstation UI**: A Retina/HiDPI-crisp 5-tab PyQt6 workstation featuring an **interactive Before/After draggable split-curtain viewport**, **`3×` twin nearest-neighbor pixel loupe**, **live 72-bin logarithmic MTF histogram sparkline**, **wavelength-coded telemetry HUD**, **suffix-routed multi-file Batch Processor**, **3 observatory themes** (`Deep Obsidian`, `Night-Vision Red`, `Starlight White`), and **1-click live `🌐 EN / 中文` UI switching**.
+- **✦ `SC BlurX` (`BlurXNet`, 13.44M params)**: Fits a spatially-variant `3×3` elliptical Moffat PSF field across the frame to correct off-axis coma, trefoil, and guiding elongation, tighten bloated `OIII` filter halos, and recover crisp Bok globules and dust pillars with an asymmetric dark-ringing ("panda-eye") guard. Includes **Broadband `L / R / G / B / RGB` Polychromatic Star-FWHM Alignment** plus an embedded **11-channel interactive reference & 1-click preset matrix**.
+- **★ `SC StarX` (`FieldNet` linear joint separator + `StarXNetV2`)**: Operates directly in linear local noise units (zero MTF tone-curve distortion) with exact photometric flux conservation (`starless + stars == input`), clean `OIII` halo/wing extraction, live interactive **star-reduction recomposition (`0–100%`)**, and automatic `stars_<stem>.fit` export.
+- **◆ `SC NoiseX` (`NarrowbandNet` weak-signal mono denoiser + `FieldNet` RGB)**: Dedicated variance-stabilized mono narrowband denoiser with two-pass `7×7` B-spline macro-sky bypass (`~140 px`), multi-scale `1/16` dilated + pooled context bottleneck (`16–160 px`), and structure-SNR-gated micro-detail recovery—eliminating `OIII` / `SII` background mottling under steep Siril `AutoStretch` (`10.4×–19.9×` reduction) while preserving delicate faint filaments and dust-lane sharpness. Includes **3-channel `RGB` luma–chroma (`Rec.709 Y/Cb/Cr`) decoupled denoising**.
+- **▶ `SC Astro Studio` (Single Siril Entry: `SC_Astro_Studio.py`)**: A Retina/HiDPI-crisp 5-tab PyQt6 workstation (`BlurX`, `StarX`, `NoiseX`, `Pipeline`, `Batch`) with **interactive Before/After curtain viewport**, **`3×` twin pixel loupe**, **72-bin log MTF histogram**, **3 observatory themes** (`Deep Obsidian`, `Night-Vision Red`, `Starlight White`), and **1-click live `🌐 EN / 中文` switching**.
 
 ---
 
 ## Table of Contents
 
-1. [NebulaGlass AI Studio v4 Live UI Gallery](#1-nebulaglass-ai-studio-v4-live-ui-gallery)
-2. [How SC_Astra Was Engineered (Architecture, Neural Design & Sensor Physics)](#2-how-sc_astra-was-engineered-architecture-neural-design--sensor-physics)
+1. [SC Astro Studio Live UI Gallery](#1-sc-astro-studio-live-ui-gallery)
+2. [How SC Astro Was Engineered (Architecture, Neural Design & Sensor Physics)](#2-how-sc-astro-was-engineered-architecture-neural-design--sensor-physics)
 3. [How the Models Were Trained (4-Stage 1,865-FITS Corpus, Losses & 6 Anti-Overfitting Safeguards)](#3-how-the-models-were-trained-4-stage-1865-fits-corpus-losses--6-anti-overfitting-safeguards)
 4. [Quantitative Benchmarks & Visual Comparisons (vs Siril 1.4.6 / NASA / Gaia / RC Astro)](#4-quantitative-benchmarks--visual-comparisons-vs-siril-146--nasa--gaia--rc-astro)
 5. [Installation & Usage Guide (Windows CUDA & macOS Apple Silicon M1–M4)](#5-installation--usage-guide-windows-cuda--macos-apple-silicon-m1m4)
@@ -40,59 +42,58 @@
 
 ---
 
-## 1. NebulaGlass AI Studio v4 Live UI Gallery
+## 1. SC Astro Studio Live UI Gallery
 
-Launching **`SC_Astra_Studio_EN`** (or any SC_Astra script from Siril 1.4's **`Scripts`** menu) opens **`NebulaGlass AI Studio v4`**. Non-Chinese operating systems automatically boot in **English**, and you can toggle between **English** and **Chinese** live at any moment via the top-right **`🌐 EN / 中文`** button:
+Launching **`SC_Astro_Studio`** from Siril 1.4's **`Scripts`** menu opens the unified 5-tab **`SC Astro Studio`**. Non-Chinese operating systems automatically boot in **English**, and you can toggle between **English** and **Chinese** live at any moment via the top-right **`🌐 EN / 中文`** button:
 
 | 🌌 Deep Obsidian Theme (`BlurX` + 11-Channel Reference Matrix) | ◆ `NoiseX` RGB Luma–Chroma Decoupled Denoiser (`Y/Cb/Cr` + 10-Row Reference) |
 | :---: | :---: |
-| ![SC_Astra English Obsidian UI](docs/images/nebula_glass_ui_en_obsidian.png) | ![SC_Astra NoiseX RGB UI](docs/images/nebula_glass_ui_noisex_rgb_en.png) |
+| ![SC Astro English Obsidian UI](docs/images/nebula_glass_ui_en_obsidian.png) | ![SC Astro NoiseX RGB UI](docs/images/nebula_glass_ui_noisex_rgb_en.png) |
 | **▤ Suffix-Routed Multi-File Batch Processor (`*_Ha / *_OIII / *_L / *_RGB`)** | **🔴 Night-Vision Red Theme (Zero Blue-Light Observatory Mode)** |
-| ![SC_Astra English Batch UI](docs/images/nebula_glass_ui_en_batch.png) | ![SC_Astra Night-Vision Red UI](docs/images/nebula_glass_ui_night_red.png) |
+| ![SC Astro English Batch UI](docs/images/nebula_glass_ui_en_batch.png) | ![SC Astro Night-Vision Red UI](docs/images/nebula_glass_ui_night_red.png) |
 
 ---
 
-## 2. How SC_Astra Was Engineered (Architecture, Neural Design & Sensor Physics)
+## 2. How SC Astro Was Engineered (Architecture, Neural Design & Sensor Physics)
 
-Generic natural-image restoration networks fail catastrophically on 32-bit linear astronomical FITS data—causing crushed dynamic range, tile boundary seams, dark deconvolution rings around bright stars, and plastic-looking smeared nebulae. **SC_Astra** is architected from astrophysical first principles and wired directly into Siril 1.4's shared-memory Python IPC (`sirilpy`).
+Generic natural-image restoration networks fail catastrophically on 32-bit linear astronomical FITS data—causing crushed dynamic range, tile boundary seams, dark deconvolution rings around bright stars, and plastic-looking smeared nebulae. **SC Astro** is architected from astrophysical first principles and wired directly into Siril 1.4's shared-memory Python IPC (`sirilpy`).
 
 ### 2.1 Modular Repository Layout
 
 ```text
-SC_Astra/
-├── rc_astro_siril/                 # Core astrophysics, neural architectures & cross-platform inference package
+SC Astro/
+├── siril_plugins/
+│   └── SC_Astro_Studio.py          # Single unified Siril 1.4 [Scripts] entry point (GUI + --tool CLI + Batch)
+├── sc_astro_siril/                 # Core astrophysics, neural architectures & cross-platform inference package
+│   ├── narrowband_net.py           # Weak-signal mono NarrowbandNet (2-pass B-spline bypass + 1/16 multi-scale context)
+│   ├── field_denoise.py            # Variance-stabilized linear mono & RGB denoiser with structure-gated detail recovery
+│   ├── field_joint.py              # Linear FieldNet star separation, wing profiles & live star-reduction recomposition
+│   ├── field_rgb.py                # FieldNet backbone (CUDA / Apple Silicon Metal MPS / CPU)
+│   ├── weights/                    # Bundled linear weights (field_joint.{pt,onnx} & narrowband.{pt,onnx})
+│   ├── plugins/                    # Internal BlurX / StarX / NoiseX / Suite presets, FITS/ROI utilities & CLI runners
 │   ├── sensor_physics.py           # Sony IMX492 (ASI294MM Pro) OEM QE curve, FITS telemetry, RTS clean, MAD noise map
 │   ├── mtf_tiling.py               # <1e-6 invertible MTF stretch, bright-core guard & 2D Raised-Cosine Hann tiling
 │   ├── psf_estimator.py            # 3×3 spatially-variant elliptical Moffat PSF + coma + OIII filter halo fitter
-│   ├── architectures.py            # BlurXNet (13.44M) / NoiseXNet (20.95M) / StarXNet (21.33M) pure-PyTorch NAFNets
-│   ├── processors.py               # CUDA FP16 / Apple M1–M4 Metal MPS / CoreML GPU+ANE inference & hot weight cache
+│   ├── architectures.py            # BlurXNet / NoiseXNet / StarXNetV2 pure-PyTorch NAFNets
+│   ├── processors.py               # CUDA / Apple M1–M4 Metal MPS FP32 / CoreML MLProgram inference & hot cache
 │   ├── batch_runner.py             # Trailing-suffix (*_Ha/*_OIII/*_L/*_R/*_G/*_B) router + Universal fallback batch engine
 │   ├── i18n.py                     # Bilingual EN/ZH engine (locale auto-detection, persistent prefs & preset mapping)
-│   └── studio_ui.py                # NebulaGlass AI Studio v4 PyQt6 workstation (5 tabs, split curtain & 3× twin loupe)
-├── siril_plugins/                  # 5 production plugin entry points registered directly in Siril 1.4 [Scripts]
-│   ├── SC_Astra_Studio_EN.py       # 1-Click English Edition Studio launcher (forces English UI in Siril & CLI)
-│   ├── RC_Astro_Narrowband_Suite.py  # 5-tab flagship Studio + 1-Click Golden Pipeline (BXT -> SXT -> NXT)
-│   ├── RC_BlurXTerminator.py       # Standalone Deconvolution plugin + headless CLI / Siril pyscript entry
-│   ├── RC_StarXTerminator.py       # Standalone Star Removal plugin + automatic stars_<stem>.fit export
-│   └── RC_NoiseXTerminator.py      # Standalone Denoiser plugin + IMX492 RTS / Drizzle narrowband presets
-├── training/                       # Open-data harvesters, GPU physical forward degradation & v1–v4 training pipeline
-│   ├── fetch_*.py                  # Automated FITS fetchers (NASA HST/JWST, ESA Gaia DR3, Sharpless, Amateur, RC Pairs)
-│   ├── build_*_bank.py             # Target-level disjoint split & multi-domain tile bank compilers
-│   ├── forward_degradation.py      # Real-time GPU physical forward degradation (PSF/coma/halos/Poisson-HCG/Drizzle/RTS)
-│   ├── losses.py                   # Astronomical domain losses (Charbonnier + Multi-Scale Grad + rFFT + Ring + Flux)
+│   └── studio_ui.py                # NebulaGlass AI Studio PyQt6 workstation (5 tabs, split curtain & 3× twin loupe)
+├── training/                       # Open-data harvesters, GPU forward degradation & training pipelines
+│   ├── train_narrowband.py         # Weak-signal NarrowbandNet trainer (CUDA / Apple MPS / CPU)
+│   ├── train_field_joint.py        # Linear FieldNet joint star-separation trainer (CUDA / Apple MPS / CPU)
 │   ├── train_all_models.py         # v1–v3 physics pre-training & dynamic-axis ONNX export
 │   └── train_v4_regularized.py     # v4 6-fold anti-overfitting distillation & WiSE-FT weight-space Pareto ensemble
-├── tests/                          # Unit tests, EN/ZH UI tests, live Siril 1.4.6 CLI integration & benchmark suites
-├── models/                         # Evaluation JSON reports (6 pre-trained v4 .pt/.onnx weights hosted on Releases v4.0.0)
-├── docs/images/                    # Live UI screenshots (English & Chinese) and quantitative benchmark plots
-├── download_weights.py             # 1-command GitHub Releases weight downloader with SHA-256 integrity verification
+├── tests/                          # Unit tests, Apple Silicon MPS/CoreML tests, EN/ZH UI & contract tests
+├── docs/                           # FieldNet architecture notes & visual benchmark plates
+├── download_weights.py             # Optional GitHub Releases weight downloader (BlurX & legacy v4 weights)
 ├── install_to_siril.py             # Cross-platform (Win/Mac/Linux) non-destructive Siril config.1.4.ini installer
-└── install_mac_m_series.sh         # 1-command macOS Apple Silicon (M1–M4) setup & Metal MPS / CoreML verification
+└── install_mac_m_series.sh         # 1-command macOS Apple Silicon (M1–M4) setup & FieldNet/NarrowbandNet MPS check
 ```
 
 ### 2.2 ZWO ASI294MM Pro (Sony IMX492) Sensor Physics Modeling
 
-`rc_astro_siril/sensor_physics.py` queries empirical Sony IMX492 monochrome quantum efficiency curves directly from Siril's official SPCC sensor database (with an exact built-in lookup fallback):
+`sc_astro_siril/sensor_physics.py` queries empirical Sony IMX492 monochrome quantum efficiency curves directly from Siril's official SPCC sensor database (with an exact built-in lookup fallback):
 - **Empirical Narrowband QE & Header Telemetry**: `OIII (500.7 nm) = 88.9%`, `Ha (656.28 nm) = 78.6%`, `SII (672.4 nm) = 75.4%`, parsing `INSTRUME`, `FILTER`, `GAIN`, `XBINNING`, `XPIXSZ`, `EXPTIME`, and `STACKCNT`.
 - **Dual-Binning & Gain-120 HCG Step**: Accurately models both default `Bin2 (4.63 µm, 14-bit)` and unlocked `Bin1 (2.315 µm, 12-bit)` modes, capturing the High Conversion Gain (`Gain >= 120`) read-noise drop from `3.8 e⁻` down to `1.8 e⁻` (`1.3 e⁻` at high gain).
 - **Gradient-Immune Local Noise Field (`estimate_local_noise_map`)**: Uses high-pass residual Median Absolute Deviation (MAD) across spatial blocks together with a smooth `snr_gate` so bright emission nebula gradients never bias background $\sigma(x,y)$ estimation.
@@ -100,7 +101,7 @@ SC_Astra/
 
 ### 2.3 `< 1e-6` Invertible MTF Transform & Zero-Seam Hann Tiling (`mtf_tiling.py`)
 
-Because `99%` of linear deep-sky FITS signal resides inside `[0.0005, 0.03]`, feeding raw linear floats into a CNN starves faint outer shells of gradient resolution. SC_Astra transforms linear images through the **closed-form invertible Midtones Transfer Function (MTF)**:
+Because `99%` of linear deep-sky FITS signal resides inside `[0.0005, 0.03]`, feeding raw linear floats into a CNN starves faint outer shells of gradient resolution. SC Astro transforms linear images through the **closed-form invertible Midtones Transfer Function (MTF)**:
 
 $$
 \mathrm{MTF}(x;\, m) = \frac{(m - 1)\,x}{(2m - 1)\,x - m}, \qquad
@@ -124,8 +125,8 @@ All three networks build upon **NAFNet** (Nonlinear Activation Free gated residu
 
 - **Windows NVIDIA CUDA**: `torch.amp.autocast("cuda", dtype=torch.float16)` + `Batch=4` + mtime-indexed hot `_MODEL_CACHE`, delivering `~0.5–0.8s` interactive ROI previews.
 - **macOS Apple Silicon (`M1 / M2 / M3 / M4`)**:
-  1. **Native PyTorch Metal `MPS` (Primary)**: Sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, detects exact Apple Silicon chip model via `sysctl`, dynamically probes `MPS FP16` autocast (gracefully falling back to `MPS FP32` on older macOS builds), and safely loads weights via `map_location="cpu" -> .to("mps")`.
-  2. **Lightweight ONNX `CoreMLExecutionProvider` (Zero-PyTorch Option)**: Automatically schedules **Apple GPU + 16-Core Neural Engine (ANE)** via `MLComputeUnits="ALL"`.
+  1. **Native PyTorch Metal `MPS` (Primary)**: Sets `PYTORCH_ENABLE_MPS_FALLBACK=1` before importing `torch`, detects exact Apple Silicon chip model via `sysctl`, runs our new linear-domain **`FieldNet` (`field_joint.pt`)** and **`NarrowbandNet` (`narrowband.pt`)** in **exact Metal FP32** (eliminating FP16 quantization bias on ultra-faint `OIII` sky floors), automatically guards against non-finite/driver edge ops with transparent CPU fallback, and reclaims Unified Memory via `torch.mps.empty_cache()` after full-frame tiling.
+  2. **Lightweight ONNX `CoreMLExecutionProvider` (Zero-PyTorch Option)**: Automatically configures `{"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}` to run `field_joint.onnx` and `narrowband.onnx` on **Apple GPU + Neural Engine (ANE)**, with automatic per-tile CPU fallback if any odd remainder tile encounters a CoreML shape quirk.
 - **Siril 1.4 Shared-Memory IPC & Single-Instance Lifecycle**: Zero-copy viewport reads/writes via `sirilpy`, atomic `siril.undo_save_state(...)` inside `with siril.image_lock():` for native `Ctrl+Z` undo, Siril C star-finder integration (`siril.get_image_stars()`), default `Close After Apply` pipe release, and a `QLocalServer` single-instance guard that prevents duplicate script windows from stacking up.
 
 ---
@@ -185,11 +186,11 @@ All models replace blurry pure-MSE training with **Charbonnier, Multi-Scale Spat
 
 ### 4.1 Head-to-Head vs Native Siril 1.4.6 Algorithms
 
-| Task | Best Native Siril 1.4.6 Tool | **SC_Astra v4 (Ours)** | Measured Gain |
+| Task | Best Native Siril 1.4.6 Tool | **SC Astro (Ours)** | Measured Gain |
 | :--- | :--- | :--- | :--- |
-| **Blind Deconvolution & Star Rounding** (`SII` elongated stars) | `makepsf stars + rl -tv`: ellipticity `0.231 → 0.240`, FWHM `3.89 → 3.90 px`, PSNR `30.85 dB` | **`SC_Astra BlurX`**: ellipticity reduced to **`0.088`**, FWHM tightened to **`2.56 px`**, PSNR **`33.10 dB`**, `34%` lower background noise | **`2.7×`** aberration reduction, **`+2.25 dB`** PSNR |
-| **Narrowband High-Fidelity Denoising** (`HST IC434`) | `denoise -da3d (NL-Bayes + DA3D)`: PSNR `32.44 dB`, noise reduction `1.83×`, structural corr `0.9802` | **`SC_Astra NoiseX`**: PSNR **`36.72 dB`**, noise reduction **`8.40×`**, structural corr **`0.9925`**, `-38%` P99 RTS/clump error | **`+4.27 dB`** PSNR, **`4.6×`** cleaner background |
-| **Out-of-the-Box Flux-Conserving Star Removal** (`Ha IC1805`) | No built-in StarNet; native morphological baseline leaves `51.2%` halo residual, `89.9%` edge fidelity, `27.90 dB` | **`SC_Astra StarX`**: self-contained, halo residual reduced to **`38.3%`**, **`94.5%`** edge fidelity, **`28.72 dB`**, auto-exports `stars_*.fit` | **`+4.6%`** edge fidelity + exact star layer export |
+| **Blind Deconvolution & Star Rounding** (`SII` elongated stars) | `makepsf stars + rl -tv`: ellipticity `0.231 → 0.240`, FWHM `3.89 → 3.90 px`, PSNR `30.85 dB` | **`SC Astro BlurX`**: ellipticity reduced to **`0.088`**, FWHM tightened to **`2.56 px`**, PSNR **`33.10 dB`**, `34%` lower background noise | **`2.7×`** aberration reduction, **`+2.25 dB`** PSNR |
+| **Narrowband High-Fidelity Denoising** (`HST IC434`) | `denoise -da3d (NL-Bayes + DA3D)`: PSNR `32.44 dB`, noise reduction `1.83×`, structural corr `0.9802` | **`SC Astro NoiseX`**: PSNR **`36.72 dB`**, noise reduction **`8.40×`**, structural corr **`0.9925`**, `-38%` P99 RTS/clump error | **`+4.27 dB`** PSNR, **`4.6×`** cleaner background |
+| **Out-of-the-Box Flux-Conserving Star Removal** (`Ha IC1805`) | No built-in StarNet; native morphological baseline leaves `51.2%` halo residual, `89.9%` edge fidelity, `27.90 dB` | **`SC Astro StarX`**: self-contained, halo residual reduced to **`38.3%`**, **`94.5%`** edge fidelity, **`28.72 dB`**, auto-exports `stars_*.fit` | **`+4.6%`** edge fidelity + exact star layer export |
 
 | BlurX vs Siril RL-TV Deconvolution | NoiseX vs Siril NL-Bayes+DA3D Denoising |
 | :---: | :---: |
@@ -214,9 +215,9 @@ All models replace blurry pure-MSE training with **Charbonnier, Multi-Scale Spat
 
 ### 4.3 StarX v5 (`StarXNetV2`) vs Official Open-Source StarNet Across All 6 Channels (`Ha / OIII / SII / R / G / B`)
 
-Trained with double-verified zero-stump multi-spectral & Far-IR (`60–250 µm`) star-free backgrounds, 8-scale astronomical perceptual feature matching, and dedicated 6-channel optical priors, **`SC_Astra StarX v5` outperforms official Open-Source StarNet (`nekitmm/starnet` TF2 weights) across every narrowband and broadband channel** (`+7.88 dB` overall PSNR gain, `3.36×` lower star/halo residual):
+Trained with double-verified zero-stump multi-spectral & Far-IR (`60–250 µm`) star-free backgrounds, 8-scale astronomical perceptual feature matching, and dedicated 6-channel optical priors, **`SC Astro StarX v5` outperforms official Open-Source StarNet (`nekitmm/starnet` TF2 weights) across every narrowband and broadband channel** (`+7.88 dB` overall PSNR gain, `3.36×` lower star/halo residual):
 
-| Channel | Wavelength & Optical Challenge | Open-Source StarNet PSNR | **SC_Astra StarX v5 PSNR** | PSNR Gain | Star / Ghost-Halo Residual (StarNet → **StarX v5**) |
+| Channel | Wavelength & Optical Challenge | Open-Source StarNet PSNR | **SC Astro StarX v5 PSNR** | PSNR Gain | Star / Ghost-Halo Residual (StarNet → **StarX v5**) |
 | :---: | :--- | :---: | :---: | :---: | :---: |
 | **`Ha`** | `656.3 nm` — Steep bright PDR emission curtains ("measles") + eccentric filter ghosts | `26.33 dB` | **`35.69 dB`** | **`+9.35 dB`** | `0.0708 →` **`0.0148`** (**`4.8×` cleaner**) |
 | **`OIII`** | `500.7 nm` — Strongest dielectric double-reflection filter halos | `30.47 dB` | **`36.25 dB`** | **`+5.78 dB`** | `0.0473 →` **`0.0149`** (**`3.2×` cleaner**) |
@@ -225,31 +226,47 @@ Trained with double-verified zero-stump multi-spectral & Far-IR (`60–250 µm`)
 | **`G`** | `~532 nm` — Highest Milky Way faint-star cloud density + IFN dust filaments | `28.61 dB` | **`36.93 dB`** | **`+8.31 dB`** | `0.0500 →` **`0.0147`** (**`3.4×` cleaner**) |
 | **`B`** | `~450 nm` — Atmospheric dispersion bloat ($\beta \approx 1.7$) + OB Rayleigh scattering aureoles | `28.55 dB` | **`37.35 dB`** | **`+8.79 dB`** | `0.0532 →` **`0.0161`** (**`3.3×` cleaner**) |
 
-| Unseen `8288×5644` IC 434 Horsehead `Ha`: Input vs StarX v4 vs Open-Source StarNet vs **SC_Astra StarX v5** | Dedicated 6-Channel (`Ha • OIII • SII • R • G • B`) Real-World Star Removal Showcase |
+| Unseen `8288×5644` IC 434 Horsehead `Ha`: Input vs StarX v4 vs Open-Source StarNet vs **SC Astro StarX v5** | Dedicated 6-Channel (`Ha • OIII • SII • R • G • B`) Real-World Star Removal Showcase |
 | :---: | :---: |
 | ![StarX v5 vs StarNet IC434 Ha](docs/images/starx_v5_vs_starnet_ic434_ha_proof.png) | ![StarX v5 6-Channel Showcase](docs/images/starx_v5_6channel_showcase.png) |
+
+### 4.4 Weak-Signal Narrowband Denoising (`NarrowbandNet` v2) — Full-Frame `IC404` & `ASI294MM Pro` Multi-Target Validation
+
+Retrained specifically to eliminate `OIII` / `SII` background mottling under steep Siril 1.4.6 `AutoStretch` while preserving sub-$\sigma$ faint filaments and dark dust-lane sharpness:
+
+| `IC404` (`8288×5644`) Band | Linear `8–16 px` Sky Mottle (Old `FieldNet` → **New `NarrowbandNet`**) | Siril `AutoStretch` Screen `8–16 px` Mottle | Dust-Edge Sharpness Retention | `1.0σ / 3px` Faint Filament Peak (Width Ratio) |
+| :---: | :---: | :---: | :---: | :---: |
+| **`OIII`** | `0.0298σ →` **`0.0015σ` (`↓ 19.9×`)** | `0.00699 →` **`0.00067` (`↓ 10.4×`)** | **`99.1%`** | **`100.9%` (`1.00×`)** |
+| **`SII`** | `0.0327σ →` **`0.0014σ` (`↓ 23.0×`)** | `0.00391 →` **`0.00020` (`↓ 19.8×`)** | **`95.3%`** | **`90.4%` (`1.04×`)** |
+| **`Ha`** | `0.0333σ →` **`0.0024σ` (`↓ 13.7×`)** | `0.00107 →` **`0.00008` (`↓ 13.3×`)** | **`100.1%`** | **`93.2%` (`1.02×`)** |
+
+| Full-Frame `IC404` (`OIII` / `SII` / `Ha`) Siril `AutoStretch` Comparison | `1:1` Native Pixel `IC404 OIII` Sky Background, Faint Filament & Dust Edge |
+| :---: | :---: |
+| ![IC404 Full-Frame SHO Comparison](docs/images/ic404_sho_fullframe_autostretch_comparison.png) | ![IC404 OIII 1:1 AutoStretch](docs/images/ic404_oiii_1to1_autostretch.png) |
+
+Also verified read-only across **6 real ASI294MM Pro stacked narrowband masters** (`SH2-240 OIII` Spaghetti SNR `↓ 5.06×` screen mottle with `99.39%` contrast retention, `IC1848 OIII` `↓ 2.97×`, `NGC7380 OIII` `↓ 1.96×`, `NGC2244 OIII & SII`, and `M16 Ha`):
+
+![ASI294MM Pro 6-Target Weak-Signal Benchmark](docs/images/session_294mmpro_6targets_autostretch_proof.png)
 
 ---
 
 ## 5. Installation & Usage Guide (Windows CUDA & macOS Apple Silicon M1–M4)
 
-### 5.1 Clone Repository & Fetch v4 Pre-Trained Weights
+### 5.1 Clone Repository (Bundled Linear StarX & Narrowband NoiseX Ready Out-of-the-Box!)
 
-To keep Git clones fast and lightweight, the 6 v4 model weights (`~427 MB` total for `.pt` + `.onnx`) are hosted on **[GitHub Releases `v4.0.0`](https://github.com/Distagon-T/SC_Astra/releases/tag/v4.0.0)** with automated SHA-256 verification:
+Our latest linear **`FieldNet` (`field_joint.{pt,onnx}`)** and weak-signal **`NarrowbandNet` (`narrowband.{pt,onnx}`)** weights are bundled directly inside `sc_astro_siril/weights/`. Optional `BlurX` & legacy v4 weights (`~427 MB`) are hosted on **[GitHub Releases `v4.0.0`](https://github.com/Distagon-T/SC_Astra/releases/tag/v4.0.0)**:
 
 ```bash
 git clone https://github.com/Distagon-T/SC_Astra.git
 cd SC_Astra
 
-# Download & verify all v4 .pt and .onnx weights into models/
+# Optional: download BlurX & legacy v4 weights into models/
 python download_weights.py
-# Or download PyTorch .pt weights only (~213 MB) for CUDA / Apple Metal MPS:
-# python download_weights.py --format pt
 ```
 
 ### 5.2 macOS Apple Silicon (`M1 / M2 / M3 / M4`) 1-Command Setup
 
-After installing `/Applications/Siril.app` (1.4.x), run a single script in Terminal to auto-detect Siril's internal Python venv, install native ARM64 `torch` + `onnxruntime` + `PyQt6` + `astropy`, fetch weights, verify `Metal MPS / CoreML`, and register all plugins into Siril's `Scripts` menu:
+After installing `/Applications/Siril.app` (1.4.x), run one script in Terminal to auto-detect Siril's internal Python venv, install native ARM64 `torch` + `onnxruntime` + `PyQt6` + `astropy`, link `sc_astro.pth`, smoke-test **both `FieldNet` and `NarrowbandNet` on Apple Silicon Metal MPS / CoreML**, and register the single **`SC_Astro_Studio.py`** entry into Siril's `Scripts` menu:
 
 ```bash
 chmod +x install_mac_m_series.sh
@@ -264,68 +281,54 @@ bash install_mac_m_series.sh
    # Recommended for NVIDIA GPUs (choose cu124 or cu126 matching your driver):
    & "$env:LOCALAPPDATA\siril\venv\Scripts\python.exe" -m pip install torch --index-url https://download.pytorch.org/whl/cu126
    ```
-2. Download weights and non-destructively register SC_Astra into Siril 1.4 (automatically backs up `config.1.4.ini.bak` while preserving native Siril scripts):
+2. Register `SC_Astro_Studio.py` non-destructively into Siril 1.4 (automatically backs up `config.1.4.ini.bak`):
    ```powershell
-   & "$env:LOCALAPPDATA\siril\venv\Scripts\python.exe" download_weights.py
    & "$env:LOCALAPPDATA\siril\venv\Scripts\python.exe" install_to_siril.py
+   # Optional: also fetch BlurX & legacy v4 weights
+   & "$env:LOCALAPPDATA\siril\venv\Scripts\python.exe" download_weights.py
    ```
 
-### 5.4 English / Chinese UI Switching & Four Ways to Run
+### 5.4 Single-Script Usage & Bilingual UI Switching
 
 1. **Siril 1.4 Interactive Workstation GUI (Recommended)**:
-   - Open Siril 1.4 → top menu **`Scripts`** → click **`SC_Astra_Studio_EN`** (always opens in English) or **`RC_Astro_Narrowband_Suite`** / **`RC_BlurXTerminator`** / **`RC_StarXTerminator`** / **`RC_NoiseXTerminator`**.
-   - **Live Language Toggle**: Non-Chinese systems automatically default to English. Click **`🌐 中文 / 🌐 EN`** at the top-right of the Studio window at any time to switch languages instantaneously (your choice is saved automatically).
-   - **Recommended Linear Astrophotography Workflow**: On stacked + background-extracted linear `Ha / OIII / SII` or `L / R / G / B` masters, run **`BlurX → StarX (saves stars_*.fit) → NoiseX`**. After stretching and palette composition, recombine pinpoint stars in Siril PixelMath via `$T + stars_ha` (linear) or `~((~$T)*(~stars_sho))` (unscreen).
+   - Open Siril 1.4 → top menu **`Scripts`** → click **`SC_Astro_Studio`** (the single consolidated SC Astro menu item with all 5 tabs: `BlurX`, `StarX`, `NoiseX`, `Pipeline`, `Batch`).
+   - **Live Language Toggle**: Non-Chinese systems default to English; click **`🌐 中文 / 🌐 EN`** at top-right anytime to switch instantaneously.
 2. **Standalone Desktop GUI (Without Opening Siril)**:
    ```bash
-   python siril_plugins/SC_Astra_Studio_EN.py --input your_master_stack.fit
-   # Or pass --lang {en,zh} to any plugin script:
-   python siril_plugins/RC_Astro_Narrowband_Suite.py --gui --lang en --input your_master_stack.fit
+   python siril_plugins/SC_Astro_Studio.py --gui --lang en --input your_master_stack.fit
    ```
 3. **Suffix-Routed Multi-File Batch Mode (GUI `▤ Batch` Tab & `--batch-dir` CLI)**:
-   - Single-file mode always defaults cleanly to **`Universal Balanced (Stars=0.22, Halos=0.00, Nonstellar=0.65)`** without guessing from arbitrary single filenames.
-   - Batch mode inspects **trailing channel suffixes** (`*_Ha`, `*_OIII`, `*_SII`, `*_L`, `*_R`, `*_G`, `*_B`, `*_RGB`, `*_SHO`, `*_HOO` across `.fit / .fits / .fts`, ignoring catalog prefixes like `B33` or `M31` and neutral post-tags like `_DBE` or `_stack`) to route each file to its optimal per-channel profile, falling back safely to **Universal Balanced** when unmatched:
    ```bash
-   # Route an entire folder of FITS stacks by trailing filename suffix (unmatched -> Universal Balanced):
-   python siril_plugins/RC_Astro_Narrowband_Suite.py --batch-dir ./masters --output-dir ./processed --by-suffix
-   # Or apply uniform Universal Balanced parameters across every file in the folder:
-   python siril_plugins/RC_Astro_Narrowband_Suite.py --batch-dir ./masters --output-dir ./processed --uniform
+   python siril_plugins/SC_Astro_Studio.py --batch-dir ./masters --output-dir ./processed --by-suffix
    ```
-4. **Automated Siril `.ssf` Scripts & Single-File Headless CLI**:
+4. **Automated Siril `.ssf` Scripts & Single-Tool Headless CLI (`--tool`)**:
    ```siril
    requires 1.4.0
-   load Ha_stacked.fit
-   pyscript "/path/to/SC_Astra/siril_plugins/RC_BlurXTerminator.py" --apply --sharpen-stars 0.30 --sharpen-nonstellar 0.75
-   pyscript "/path/to/SC_Astra/siril_plugins/RC_StarXTerminator.py" --apply --generate-stars
-   pyscript "/path/to/SC_Astra/siril_plugins/RC_NoiseXTerminator.py" --apply --denoise 0.90 --detail 0.15
-   save Ha_starless_clean.fit
+   load OIII_stacked.fit
+   pyscript "/path/to/SC_Astra/siril_plugins/SC_Astro_Studio.py" --apply --steps sxt,nxt --filter-override OIII --denoise 0.90 --detail 0.23 --generate-stars --recombine --shrink-strength 0.75
+   save OIII_processed.fit
    ```
    ```bash
-   python siril_plugins/RC_Astro_Narrowband_Suite.py --input Ha_raw.fit --output Ha_clean_starless.fit --stars-output Ha_stars.fit --preset ha
+   # Invoke an individual tool from the single unified script via --tool blurx|starx|noisex:
+   python siril_plugins/SC_Astro_Studio.py --tool noisex --input OIII_starless.fit --output OIII_clean.fit --filter-override OIII --denoise 0.90 --detail 0.23
    ```
 
 ---
 
 ## 6. Fine-Tuning & Reproducing Training on Your Own FITS Stacks
 
-To fine-tune the local networks further on your own cooled-CMOS `.fit / .fits` stacks while keeping all 6 anti-overfitting safeguards active:
+To train or fine-tune the linear narrowband denoiser (`NarrowbandNet`) or star separator (`FieldNet`) on CUDA or Apple Silicon `mps`:
 
-1. Place high-SNR master stacks into `datasets/community_amateur_fits/masters/` (and optional paired reference frames into `datasets/rc_astro_paired_fits/`).
-2. Build the target-disjoint tile bank and run regularized v4 training + `WiSE-FT` Pareto selection:
-   ```bash
-   python training/build_v4_community_rc_bank.py
-   python training/train_v4_regularized.py --model all --steps 2000 --batch-size 16 --crop-size 160
-   python tests/v4_overfit_and_rc_paired_benchmark.py
-   ```
-3. Run the full automated unit & cross-platform UI test suite:
-   ```bash
-   python tests/test_core_engine.py
-   python tests/test_mac_mps_and_studio_ui.py
-   ```
-Updated `.pt` and `.onnx` weights in `models/` are hot-reloaded automatically by mtime cache—no Siril restart required.
+```bash
+python -m training.train_narrowband --steps 12000 --batch 10 --size 224 --output models/narrowband_custom.pt
+python -m training.train_field_joint --steps 15000 --output models/field_joint_custom.pt
+python -m unittest discover -s tests -v
+```
 
 ---
 
-## License & Acknowledgments
+## License & Tribute / Acknowledgments
 
-Released under the **[GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE)**. Built upon open astronomical software, catalogs, and research from the Siril Team (`sirilpy`), Astropy, NASA MAST (HST/JWST), ESA Gaia DR3, NAFNet (Chen et al., ECCV 2022), WiSE-FT (Wortsman et al., CVPR 2022), and the amateur astrophotography community. `SC_Astra` is an independent open-source project and is not affiliated with or endorsed by RC Astro; all neural weights were trained independently from scratch on local GPU hardware.
+Released under the **[GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE)**.
+
+**Special Tribute to [RC Astro](https://www.rc-astro.com/)**: Heartfelt appreciation to Russell Croman and RC Astro for pioneering the `BlurXTerminator`, `StarXTerminator`, and `NoiseXTerminator` paradigm that inspired this open-source project for the Siril community. **SC Astro** is an independent open-source project and is not affiliated with or endorsed by RC Astro; all source code and neural weights were developed and trained independently on local hardware. Built upon open astronomical software, catalogs, and research from the Siril Team (`sirilpy`), Astropy, NASA MAST (HST/JWST), ESA Gaia DR3, NAFNet (Chen et al., ECCV 2022), WiSE-FT (Wortsman et al., CVPR 2022), and the amateur astrophotography community.

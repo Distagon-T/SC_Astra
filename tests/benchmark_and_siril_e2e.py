@@ -24,8 +24,8 @@ for p in (str(ROOT), str(ROOT / ".py312_packages")):
 import numpy as np
 from astropy.io import fits
 
-from rc_astro_siril.mtf_tiling import mtf_stretch
-from rc_astro_siril.processors import (
+from sc_astro_siril.mtf_tiling import mtf_stretch
+from sc_astro_siril.processors import (
     BlurXParams,
     NoiseXParams,
     StarXParams,
@@ -34,15 +34,15 @@ from rc_astro_siril.processors import (
     run_noisex,
     run_starx,
 )
-from rc_astro_siril.psf_estimator import estimate_psf_field
-from rc_astro_siril.sensor_physics import analyze_fits_context
+from sc_astro_siril.psf_estimator import estimate_psf_field
+from sc_astro_siril.sensor_physics import analyze_fits_context
 
 
 def psnr_stretched(img: np.ndarray, ref: np.ndarray) -> float:
     """Compute PSNR in MTF-stretched visual space (using reference MTF stretch state) so linear dynamic range is fairly evaluated."""
     ref_s, state = mtf_stretch(ref.astype(np.float32), target_median=0.20)
     # Apply identical stretch parameters to img
-    from rc_astro_siril.mtf_tiling import mtf_stretch as _ms
+    from sc_astro_siril.mtf_tiling import mtf_stretch as _ms
     # Direct MTF with ref's m parameter if available, else independent MTF
     img_f = np.clip(img.astype(np.float32), 0.0, 1.0)
     if state.get("stretched", False) and "channels" in state:
@@ -268,9 +268,10 @@ def run_siril_cli_e2e_test() -> dict:
         out_fit.unlink()
 
     plugins_dir = ROOT / "siril_plugins"
-    bxt_py = (plugins_dir / "RC_BlurXTerminator.py").as_posix()
-    sxt_py = (plugins_dir / "RC_StarXTerminator.py").as_posix()
-    nxt_py = (plugins_dir / "RC_NoiseXTerminator.py").as_posix()
+    studio_py = (plugins_dir / "SC_Astro_Studio.py").as_posix()
+    bxt_py = f'{studio_py}" --tool blurx'
+    sxt_py = f'{studio_py}" --tool starx'
+    nxt_py = f'{studio_py}" --tool noisex'
 
     ssf_content = "\n".join([
         "requires 1.4.0",

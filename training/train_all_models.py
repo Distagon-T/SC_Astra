@@ -32,7 +32,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from rc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
+from sc_astro_siril.architectures import BlurXNet, NoiseXNet, StarXNet
 from training.forward_degradation import GPUTrainingBatchGenerator
 from training.losses import BlurXLoss, NoiseXLoss, StarXLoss
 

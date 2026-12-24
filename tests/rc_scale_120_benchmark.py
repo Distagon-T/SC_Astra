@@ -32,8 +32,8 @@ for p in (str(ROOT), str(ROOT / ".py312_packages")):
 import numpy as np
 from scipy.ndimage import binary_dilation, convolve, gaussian_filter, maximum_filter
 
-from rc_astro_siril.mtf_tiling import mtf_stretch
-from rc_astro_siril.processors import (
+from sc_astro_siril.mtf_tiling import mtf_stretch
+from sc_astro_siril.processors import (
     BlurXParams,
     NoiseXParams,
     StarXParams,
@@ -42,8 +42,8 @@ from rc_astro_siril.processors import (
     run_noisex,
     run_starx,
 )
-from rc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
-from rc_astro_siril.sensor_physics import simulate_asi294mm_stack
+from sc_astro_siril.psf_estimator import render_elliptical_moffat_kernel
+from sc_astro_siril.sensor_physics import simulate_asi294mm_stack
 from tests.benchmark_and_siril_e2e import robust_bg_sigma, save_preview_png
 from tests.official_nasa_gaia_benchmark import calc_pearson_ssim_proxy, calc_psnr, stretch_to_linear_astro
 from training.build_v2_nasa_gaia_bank import load_clean_2d_fits, robust_mtf_normalize

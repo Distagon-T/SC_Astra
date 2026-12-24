@@ -81,7 +81,7 @@ import tifffile
 from astropy.io import fits
 from scipy import ndimage
 
-from rc_astro_siril.sensor_physics import FILTER_CODES, detect_specific_channel
+from sc_astro_siril.sensor_physics import FILTER_CODES, detect_specific_channel
 import torch
 import torch.nn.functional as F
 from training.starnet_opensource_pytorch import OpenSourceStarNetGenerator

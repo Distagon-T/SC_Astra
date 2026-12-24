@@ -2,15 +2,15 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-install_to_siril.py — Safe Siril 1.4.6 Plugin Installer for RC Astro Narrowband Suite
-=====================================================================================
-Safely registers `E:\\myAstraAddon\\siril_plugins` into Siril 1.4.6's GLib GKeyFile
-configuration (`C:\\Users\\Administrator\\AppData\\Local\\siril\\config.1.4.ini`) under
-`[gui]` `script_path`, while:
+install_to_siril.py — Safe Siril 1.4.x Plugin Installer for SC Astro Studio
+===========================================================================
+Safely registers `siril_plugins/` (containing the single unified `SC_Astro_Studio.py`
+workstation entry point) into Siril 1.4's GLib GKeyFile configuration (`config.1.4.ini`)
+under `[gui]` `script_path`, while:
   1. Creating a `.bak` backup of `config.1.4.ini` first,
-  2. Preserving Siril's built-in `C:\\Program Files\\Siril\\scripts` and user script folders,
-  3. Formatting GLib `GKeyFile` `STRLIST` entries (`\\\\` escaped backslashes + `;` delimiter),
-  4. Preserving every other line in `config.1.4.ini` byte-for-byte!
+  2. Preserving Siril's built-in stock `.ssf` and user script folders,
+  3. Formatting GLib `GKeyFile` `STRLIST` entries cleanly across Windows, macOS & Linux,
+  4. Preserving every other line in `config.1.4.ini` byte-for-byte.
 """
 
 from __future__ import annotations
@@ -26,11 +26,7 @@ from typing import List, Tuple
 sys.dont_write_bytecode = True
 
 EXPECTED_PLUGINS = (
-    "RC_BlurXTerminator.py",
-    "RC_NoiseXTerminator.py",
-    "RC_StarXTerminator.py",
-    "RC_Astro_Narrowband_Suite.py",
-    "SC_Astra_Studio_EN.py",
+    "SC_Astro_Studio.py",
 )
 
 
@@ -217,7 +213,7 @@ def main(argv: List[str] | None = None) -> int:
     default_plugins = repo_root / "siril_plugins"
 
     parser = argparse.ArgumentParser(
-        description="Register RC Astro Narrowband Suite plugins into Siril 1.4.6 config.1.4.ini"
+        description="Register SC Astro Studio plugin into Siril 1.4 config.1.4.ini"
     )
     parser.add_argument(
         "--config",
@@ -246,13 +242,13 @@ def main(argv: List[str] | None = None) -> int:
     plugin_dir = args.plugin_dir.resolve()
     config_path = args.config
 
-    print(f"[SC_Astra Installer] Verifying plugin scripts in: {plugin_dir}")
+    print(f"[SC Astro Installer] Verifying plugin scripts in: {plugin_dir}")
     verified = verify_plugins(plugin_dir)
     for vf in verified:
         print(f"  [OK] {vf.name} (syntax & AST verified)")
 
     if not config_path.is_file():
-        print(f"[SC_Astra Installer] Error: Siril config file not found at {config_path}", file=sys.stderr)
+        print(f"[SC Astro Installer] Error: Siril config file not found at {config_path}", file=sys.stderr)
         return 1
 
     raw_bytes = config_path.read_bytes()
@@ -263,7 +259,7 @@ def main(argv: List[str] | None = None) -> int:
     )
 
     if args.dry_run:
-        print(f"[SC_Astra Installer] Dry run (changed={changed}). Resulting gui.script_path:")
+        print(f"[SC Astro Installer] Dry run (changed={changed}). Resulting gui.script_path:")
         for p in final_paths:
             print(f"  - {p}")
         return 0
@@ -271,21 +267,21 @@ def main(argv: List[str] | None = None) -> int:
     bak_path = config_path.with_name(config_path.name + ".bak")
     if not bak_path.exists():
         shutil.copy2(config_path, bak_path)
-        print(f"[SC_Astra Installer] Created backup: {bak_path}")
+        print(f"[SC Astro Installer] Created backup: {bak_path}")
     else:
-        print(f"[SC_Astra Installer] Existing original backup preserved: {bak_path}")
+        print(f"[SC Astro Installer] Existing original backup preserved: {bak_path}")
 
     if changed:
         config_path.write_bytes(new_text.encode("utf-8"))
         action = "Removed from" if args.uninstall else "Registered into"
-        print(f"[SC_Astra Installer] {action} {config_path}:")
+        print(f"[SC Astro Installer] {action} {config_path}:")
     else:
-        print(f"[SC_Astra Installer] Already up-to-date in {config_path}:")
+        print(f"[SC Astro Installer] Already up-to-date in {config_path}:")
 
     for p in final_paths:
         print(f"  - {p}")
 
-    print("\n[SC_Astra Installer] Ready! Open Siril 1.4 -> Scripts Menu to launch:")
+    print("\n[SC Astro Installer] Ready! Open Siril 1.4 -> Scripts Menu to launch:")
     for vf in verified:
         print(f"  * {vf.name}")
     return 0

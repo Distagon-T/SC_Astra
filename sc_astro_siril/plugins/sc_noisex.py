@@ -2,17 +2,17 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RC NoiseXTerminator — Sensor-Physics Narrowband AI Denoiser for Siril 1.4.6
+SC NoiseXTerminator — Sensor-Physics Narrowband AI Denoiser for Siril 1.4.6
 ===========================================================================
 Models ZWO ASI294MM Pro (Sony IMX492) QE, Gain 120 HCG read noise, RTS warm-pixel
 telegraph speckles, and faint Ha / OIII / SII / SHO / HOO nebular shell preservation.
 
 Execution Modes:
-  1. Siril 1.4.6 Interactive PyQt6 GUI (Scripts Menu -> RC_NoiseXTerminator)
+  1. Siril 1.4.6 Interactive PyQt6 GUI (Scripts Menu -> SC_Astro_Studio)
   2. Siril 1.4.6 Headless / pyscript CLI:
-       pyscript RC_NoiseXTerminator.py --apply --denoise 0.90 --detail 0.22
+       pyscript SC_Astro_Studio.py --tool noisex --apply --denoise 0.90 --detail 0.22
   3. Standalone FITS Batch CLI (when MY_PIPE is not set or --input/--output given):
-       python RC_NoiseXTerminator.py --input in.fit --output out.fit --denoise 0.90
+       python SC_Astro_Studio.py --tool noisex --input in.fit --output out.fit --denoise 0.90
 """
 
 from __future__ import annotations
@@ -29,10 +29,12 @@ from typing import Any, Dict, List, Optional, Tuple
 # 1. CRITICAL ENVIRONMENT & DISK BOOTSTRAP (Zero C: drive downloads/temp!)
 # ---------------------------------------------------------------------------
 sys.dont_write_bytecode = True
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 _THIS_FILE = Path(__file__).resolve()
 _PLUGINS_DIR = _THIS_FILE.parent
-_REPO_ROOT = _PLUGINS_DIR.parent
+_REPO_ROOT = _PLUGINS_DIR.parent.parent
 _ADDON_ROOT = (
     Path(r"E:\myAstraAddon")
     if (sys.platform == "win32" and Path(r"E:\myAstraAddon").exists())
@@ -80,8 +82,8 @@ except Exception:
     s = None  # type: ignore
 
 try:
-    from rc_astro_siril.sensor_physics import FITSContext, analyze_fits_context
-    from rc_astro_siril.processors import (
+    from sc_astro_siril.sensor_physics import FITSContext, analyze_fits_context
+    from sc_astro_siril.processors import (
         NoiseXParams,
         get_device_info,
         get_models_dir,
@@ -98,11 +100,12 @@ except Exception as _exc:
     _RC_IMPORT_ERROR = _exc
 
 VERSION = "1.0.0"
-UNDO_LABEL = "RC NoiseXTerminator NB"  # <= 70 bytes required by sirilpy
+UNDO_LABEL = "SC NoiseXTerminator NB"  # <= 70 bytes required by sirilpy
 
 FILTER_CHOICES = (
     "Auto",
     "Universal",
+    "Narrowband",
     "Ha",
     "OIII",
     "SII",
@@ -141,7 +144,7 @@ NOISEX_PRESETS: Dict[str, Dict[str, Any]] = {
         "denoise": 0.92,
         "detail": 0.28,
         "chroma_denoise": 0.00,
-        "filter_override": "Auto",
+        "filter_override": "Narrowband",
         "hot_pixel_rts_clean": True,
     },
     "宽带 L 明度高保真降噪 (Luminance Sharp Detail)": {
@@ -231,7 +234,7 @@ CUSTOM_PRESET_LABEL = "自定义参数 (Custom Parameters)"
 def _require_rc_backend() -> None:
     if _RC_IMPORT_ERROR is not None or NoiseXParams is None or run_noisex is None:
         raise RuntimeError(
-            f"无法加载 rc_astro_siril 核心包 (Failed to import rc_astro_siril): {_RC_IMPORT_ERROR}"
+            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_RC_IMPORT_ERROR}"
         )
 
 
@@ -565,7 +568,7 @@ def resolve_siril_roi_coords(
             try:
                 siril.set_siril_selection(rx, ry, rw, rh)
                 siril.log(
-                    f"[RC Preview] 未检测到选区，已自动创建中心预览框 ({rx}, {ry}, {rw}×{rh})",
+                    f"[SC Preview] 未检测到选区，已自动创建中心预览框 ({rx}, {ry}, {rw}×{rh})",
                     s.LogColor.BLUE,
                 )
             except Exception:
@@ -666,8 +669,8 @@ def save_fits_file(filepath: str, pixels: np.ndarray, header: Any = None, histor
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="RC_NoiseXTerminator.py",
-        description="RC NoiseXTerminator — ASI294MM Pro Narrowband AI Denoiser for Siril 1.4.6",
+        prog="SC_Astro_Studio.py --tool noisex",
+        description="SC NoiseXTerminator — ASI294MM Pro Narrowband AI Denoiser for Siril 1.4.6",
     )
     p.add_argument("--input", "-i", type=str, default=None, help="Standalone input FITS path")
     p.add_argument("--output", "-o", type=str, default=None, help="Standalone output FITS path")
@@ -698,8 +701,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="filter_override",
         type=str,
         default=None,
-        help="Auto, Universal, Ha, OIII, SII, L, R, G, B, RGB, SHO, HOO, Broadband",
+        help=", ".join(FILTER_CHOICES),
     )
+    p.add_argument("--narrowband-model", action=argparse.BooleanOptionalAction, default=None,
+                   help="Use the dedicated NoiseX model for mono narrowband data")
     p.add_argument(
         "--hot-pixel-rts-clean",
         "--hot_pixel_rts_clean",
@@ -741,6 +746,8 @@ def params_from_cli_args(args: argparse.Namespace) -> "NoiseXParams":
         params.chroma_denoise = float(np.clip(args.chroma_denoise, 0.0, 1.0))
     if args.filter_override is not None:
         params.filter_override = normalize_filter_override(args.filter_override)
+    if args.narrowband_model is not None:
+        params.narrowband_model = args.narrowband_model
     if args.hot_pixel_rts_clean is not None:
         params.hot_pixel_rts_clean = bool(args.hot_pixel_rts_clean)
     if args.tile_size is not None:
@@ -761,6 +768,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "detail",
         "chroma_denoise",
         "filter_override",
+        "narrowband_model",
         "hot_pixel_rts_clean",
         "tile_size",
         "overlap",
@@ -784,7 +792,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
     params = params_from_cli_args(args)
 
     print(
-        f"[RC NoiseXTerminator] Input: {args.input} ({pixels.shape}, {pixels.dtype}) | "
+        f"[SC NoiseXTerminator] Input: {args.input} ({pixels.shape}, {pixels.dtype}) | "
         f"Sensor: {ctx.camera} | Filter: {ctx.filter_name} | σ_bg={ctx.bg_sigma:.6f}"
     )
 
@@ -798,13 +806,13 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
     out_arr = np.transpose(result, (1, 2, 0)) if meta.get("transposed_hwc") else result
     ctx_after = analyze_fits_context(result, header_dict=dict(header))
     note = (
-        f"RC NoiseXTerminator NB v{VERSION}: denoise={params.denoise:.2f}, "
+        f"SC NoiseXTerminator NB v{VERSION}: denoise={params.denoise:.2f}, "
         f"detail={params.detail:.2f}, rts_clean={params.hot_pixel_rts_clean}"
     )
     save_fits_file(args.output, out_arr, header=header, history_note=note)
     dt = time.perf_counter() - t0
     print(
-        f"[RC NoiseXTerminator] Saved -> {args.output} ({dt:.2f}s | "
+        f"[SC NoiseXTerminator] Saved -> {args.output} ({dt:.2f}s | "
         f"σ_bg: {ctx.bg_sigma:.6f} -> {ctx_after.bg_sigma:.6f})"
     )
     return 0
@@ -814,7 +822,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
     _require_rc_backend()
     if not siril.is_image_loaded():
         siril.log(
-            "[RC NoiseXTerminator] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
+            "[SC NoiseXTerminator] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
             s.LogColor.RED,
         )
         return 1
@@ -826,7 +834,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
     params = params_from_cli_args(args)
 
     siril.log(
-        f"[RC NoiseXTerminator] 开始窄带降噪 | {ctx.camera} | {ctx.filter_name} | "
+        f"[SC NoiseXTerminator] 开始窄带降噪 | {ctx.camera} | {ctx.filter_name} | "
         f"denoise={params.denoise:.2f}, detail={params.detail:.2f}, σ_bg={ctx.bg_sigma:.6f}",
         s.LogColor.BLUE,
     )
@@ -845,7 +853,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
         ctx_after = analyze_fits_context(result, keywords=keywords)
         dt = time.perf_counter() - t0
         siril.log(
-            f"[RC NoiseXTerminator] 降噪完成 ({dt:.2f}s | σ_bg {ctx.bg_sigma:.6f} -> "
+            f"[SC NoiseXTerminator] 降噪完成 ({dt:.2f}s | σ_bg {ctx.bg_sigma:.6f} -> "
             f"{ctx_after.bg_sigma:.6f})! 支持 Ctrl+Z 撤销。",
             s.LogColor.GREEN,
         )
@@ -1084,6 +1092,12 @@ def get_qt_Exports() -> Dict[str, Any]:
             flt_row.addWidget(self.filter_combo, 1)
             f_lay.addLayout(flt_row)
 
+            self.chk_nb_model = QCheckBox("窄带弱信号降噪 NarrowbandNet（Ha、OIII、SII）")
+            self.chk_nb_model.setChecked(True)
+            self.chk_nb_model.setToolTip(
+                "无 FILTER 头时请选择对应窄带或 Narrowband。取消勾选可使用旧版 FieldNet 对比。"
+            )
+            f_lay.addWidget(self.chk_nb_model)
             self.chk_rts_clean = QCheckBox(
                 "启用 ASI294MM Pro (IMX492) RTS 随机电报暖噪点预清理 (RTS Warm-Pixel Pre-Filter)"
             )
@@ -1123,6 +1137,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 self.row_detail.value_changed,
                 self.row_chroma_denoise.value_changed,
                 self.filter_combo.currentTextChanged,
+                self.chk_nb_model.toggled,
                 self.chk_rts_clean.toggled,
                 self.chk_use_gpu.toggled,
                 self.tile_combo.currentTextChanged,
@@ -1131,7 +1146,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 sig.connect(self._mark_custom_and_emit)
 
         def _on_preset_selected(self, text: str) -> None:
-            from rc_astro_siril.i18n import canonical_preset_key
+            from sc_astro_siril.i18n import canonical_preset_key
 
             canon = canonical_preset_key(text)
             if self._applying_preset or canon == CUSTOM_PRESET_LABEL:
@@ -1152,7 +1167,7 @@ def get_qt_Exports() -> Dict[str, Any]:
 
         def _mark_custom_and_emit(self, *_: Any) -> None:
             if not self._applying_preset:
-                from rc_astro_siril.i18n import localized_preset_label
+                from sc_astro_siril.i18n import localized_preset_label
 
                 with QSignalBlocker(self.preset_combo):
                     en_lbl = localized_preset_label(CUSTOM_PRESET_LABEL, "en")
@@ -1161,7 +1176,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 self.params_changed.emit()
 
         def apply_recommended_for_context(self, ctx: Any) -> str:
-            from rc_astro_siril.i18n import localized_preset_label
+            from sc_astro_siril.i18n import localized_preset_label
 
             title = recommend_noisex_preset_for_context(ctx)
             disp = title if self.preset_combo.findText(title) >= 0 else localized_preset_label(title, "en")
@@ -1176,6 +1191,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 detail=self.row_detail.value(),
                 chroma_denoise=self.row_chroma_denoise.value(),
                 filter_override=self.filter_combo.currentText(),
+                narrowband_model=self.chk_nb_model.isChecked(),
                 hot_pixel_rts_clean=self.chk_rts_clean.isChecked(),
                 tile_size=int(self.tile_combo.currentText()),
                 overlap=int(self.overlap_combo.currentText()),
@@ -1255,7 +1271,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             self._last_pipe_prog_t: float = 0.0
 
             self.setWindowTitle(
-                f"RC NoiseXTerminator v{VERSION} — 窄带传感器物理感知 AI 降噪 (ASI294MM Pro Optimized)"
+                f"SC NoiseXTerminator v{VERSION} — 窄带传感器物理感知 AI 降噪 (ASI294MM Pro Optimized)"
             )
             self.setMinimumWidth(680)
 
@@ -1269,7 +1285,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             hdr = QHBoxLayout()
             title_col = QVBoxLayout()
             title_col.setSpacing(2)
-            t_lbl = QLabel("◈ RC NoiseXTerminator — 窄带传感器物理感知 AI 降噪")
+            t_lbl = QLabel("◈ SC NoiseXTerminator — 窄带传感器物理感知 AI 降噪")
             t_lbl.setObjectName("TitleBanner")
             sub_lbl = QLabel(
                 "Sony IMX492 QE & Gain-120 HCG Noise Model + Faint OIII/SII Shell Preservation"
@@ -1421,7 +1437,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 if not silent:
                     self.progress_bar.setValue(0)
                     self.progress_bar.setFormat("已恢复原图 / Original Image Restored")
-                    self.siril.log("[RC NoiseXTerminator] 已恢复预览前原图。", s.LogColor.BLUE)
+                    self.siril.log("[SC NoiseXTerminator] 已恢复预览前原图。", s.LogColor.BLUE)
             except Exception as exc:
                 if not silent:
                     QMessageBox.warning(self, "恢复原图失败", f"无法写回 Siril 图像缓冲区:\n{exc}")
@@ -1485,7 +1501,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                         f"选区降噪预览已更新 ({w}×{h}, {elapsed:.2f}s) — 点击 [恢复原图] 闪烁对比"
                     )
                     self.siril.log(
-                        f"[RC NoiseXTerminator] 选区 ROI 降噪预览已叠加 ({w}×{h}, {elapsed:.2f}s)",
+                        f"[SC NoiseXTerminator] 选区 ROI 降噪预览已叠加 ({w}×{h}, {elapsed:.2f}s)",
                         s.LogColor.BLUE,
                     )
                 else:
@@ -1510,7 +1526,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                         f"✅ 全图降噪完成 ({elapsed:.2f}s) — 已保存 Siril 撤销点 (Ctrl+Z)"
                     )
                     self.siril.log(
-                        f"[RC NoiseXTerminator] 全图降噪完成 ({elapsed:.2f}s | σ_bg {old_sig:.6f} -> {new_sig:.6f})!",
+                        f"[SC NoiseXTerminator] 全图降噪完成 ({elapsed:.2f}s | σ_bg {old_sig:.6f} -> {new_sig:.6f})!",
                         s.LogColor.GREEN,
                     )
             except Exception as exc:
@@ -1530,7 +1546,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             self._set_busy_ui(False)
             self.progress_bar.setValue(0)
             self.progress_bar.setFormat("⏹ 已取消处理 / Cancelled")
-            self.siril.log("[RC NoiseXTerminator] 用户已取消处理。", s.LogColor.SALMON)
+            self.siril.log("[SC NoiseXTerminator] 用户已取消处理。", s.LogColor.SALMON)
 
         def _on_worker_failed(self, err_msg: str, tb_str: str) -> None:
             try:
@@ -1540,10 +1556,10 @@ def get_qt_Exports() -> Dict[str, Any]:
             self._set_busy_ui(False)
             self.progress_bar.setValue(0)
             self.progress_bar.setFormat("❌ 处理出错 / Error")
-            self.siril.log(f"[RC NoiseXTerminator] Error: {err_msg}", s.LogColor.RED)
+            self.siril.log(f"[SC NoiseXTerminator] Error: {err_msg}", s.LogColor.RED)
             QMessageBox.critical(
                 self,
-                "RC NoiseXTerminator 错误",
+                "SC NoiseXTerminator 错误",
                 f"推理过程中发生错误:\n{err_msg}\n\n详细信息:\n{tb_str[-800:]}",
             )
 
@@ -1576,7 +1592,7 @@ def launch_siril_gui(
     lang: Optional[str] = None,
 ) -> int:
     _require_rc_backend()
-    from rc_astro_siril.studio_ui import launch_nebula_glass_studio
+    from sc_astro_siril.studio_ui import launch_nebula_glass_studio
 
     return launch_nebula_glass_studio(
         siril_iface=siril,
@@ -1599,9 +1615,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not args.input and not args.output:
             parser.print_help()
             print(
-                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> RC_NoiseXTerminator] 中点击即可启动 NebulaGlass AI Studio 图形界面；\n"
-                "桌面独立启动 GUI: python RC_NoiseXTerminator.py --gui [--input <in.fit>]\n"
-                "独立命令行批处理: python RC_NoiseXTerminator.py --input <in.fit> --output <out.fit>"
+                "\n[提示 / Tip] 在 Siril 1.4 菜单 [脚本 -> SC_Astro_Studio] 中点击即可启动 NebulaGlass AI Studio 图形界面；\n"
+                "桌面独立启动 GUI: python SC_Astro_Studio.py --tool noisex --gui [--input <in.fit>]\n"
+                "独立命令行批处理: python SC_Astro_Studio.py --tool noisex --input <in.fit> --output <out.fit>"
             )
             return 0
         return run_standalone_cli(args)

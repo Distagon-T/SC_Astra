@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-SC_Astra Suffix-Routed & Universal Batch FITS Processing Engine
+SC Astro Suffix-Routed & Universal Batch FITS Processing Engine
 ===============================================================
 Processes folders or file lists of `.fit / .fits / .fts` astronomical images:
   - By default prioritizes **Universal Balanced (`通用均衡默认`)** generality.
@@ -360,7 +360,7 @@ def execute_batch_jobs(
                         stars_layer,
                         header,
                         transposed_hwc,
-                        history_note=f"SC_Astra v4 StarX stars ({job.channel_key})",
+                        history_note=f"SC Astro v4 StarX stars ({job.channel_key})",
                     )
             elif st == "compose":
                 cur, _ = recompose_image(cur, stars_layer, job.sxt_params)
@@ -376,7 +376,7 @@ def execute_batch_jobs(
             cur,
             header,
             transposed_hwc,
-            history_note=(f"SC_Astra Batch [{stages_str}] channel={job.channel_key}"
+            history_note=(f"SC Astro Batch [{stages_str}] channel={job.channel_key}"
                           f" recompose={'sxt' in plan and job.sxt_params.recombine} shrink={sp.shrink_strength}"),
         )
         dt = time.perf_counter() - t_file

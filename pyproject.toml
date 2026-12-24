@@ -3,14 +3,14 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sc-astra"
-version = "4.0.0"
-description = "SC_Astra — Open-Source Narrowband Deep-Sky AI Suite (BlurX / NoiseX / StarX + NebulaGlass Studio UI) for Siril 1.4 on Windows CUDA & macOS Apple Silicon"
+name = "sc-astro"
+version = "4.1.0"
+description = "SC Astro — Open-Source Deep-Sky AI Suite (BlurX / StarX / NoiseX + NebulaGlass Studio UI) for Siril 1.4 on Windows CUDA & macOS Apple Silicon"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.10"
 authors = [
-    { name = "SC_Astra Contributors" }
+    { name = "SC Astro Contributors" }
 ]
 keywords = [
     "astrophotography",
@@ -19,6 +19,8 @@ keywords = [
     "deconvolution",
     "denoising",
     "star-removal",
+    "fieldnet",
+    "narrowbandnet",
     "nafnet",
     "pytorch",
     "apple-silicon",
@@ -41,7 +43,8 @@ Repository = "https://github.com/Distagon-T/SC_Astra"
 Releases = "https://github.com/Distagon-T/SC_Astra/releases"
 
 [tool.setuptools.packages.find]
-include = ["rc_astro_siril*"]
+include = ["sc_astro_siril*"]
 
 [tool.setuptools.package-data]
-rc_astro_siril = ["weights/field_joint.pt", "weights/field_joint.onnx"]
+sc_astro_siril = ["weights/field_joint.pt", "weights/field_joint.onnx",
+                  "weights/narrowband.pt", "weights/narrowband.onnx"]

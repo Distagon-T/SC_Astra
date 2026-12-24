@@ -8,9 +8,9 @@
 
 ---
 
-## 1. Core Package: `rc_astro_siril` (`E:\myAstraAddon\rc_astro_siril\`)
+## 1. Core Package: `sc_astro_siril` (`E:\myAstraAddon\sc_astro_siril\`)
 
-### 1.1 `rc_astro_siril/sensor_physics.py`
+### 1.1 `sc_astro_siril/sensor_physics.py`
 Models **ZWO ASI294MM Pro (Sony IMX492 monochrome cooled CMOS)** and narrowband (`Ha 656.28nm`, `OIII 500.7nm`, `SII 672.4nm`) physics:
 - Loads OEM Sony IMX492 QE curve from `C:\Users\Administrator\AppData\Local\siril-spcc-database\mono_sensors\Sony_IMX492.json` with built-in fallback lookup (`QE(OIII=500.7nm)=0.889`, `QE(Ha=656.28nm)=0.785`, `QE(SII=672.4nm)=0.754`).
 - `FILTER_CODES: dict[str, float] = {"Broadband": 0.0, "Ha": 0.25, "OIII": 0.50, "SII": 0.75, "SHO": 0.85, "HOO": 0.65}`
@@ -42,7 +42,7 @@ Models **ZWO ASI294MM Pro (Sony IMX492 monochrome cooled CMOS)** and narrowband 
 - `simulate_asi294mm_stack(clean2d: np.ndarray, filter_name: str = "OIII", binning: int = 2, gain: int = 120, sub_exposure_s: float = 300.0, n_subs: int = 20, sky_e_per_sub: float = 12.0, signal_peak_e: float = 800.0, rts_hot_prob: float = 0.0012, registration_corr_px: float = 0.65, rng: Optional[np.random.Generator] = None) -> Tuple[np.ndarray, float]`
   - Simulates realistic stacked ASI294MM Pro narrowband noise: QE-scaled Poisson shot noise + HCG/LCG read noise + `-10°C` dark current + IMX492 RTS telegraph warm-pixel residual speckles + sub-pixel registration (`Lanczos`/Gaussian) spatial noise correlation! Returns `(noisy_plane2d, true_sigma)`.
 
-### 1.2 `rc_astro_siril/mtf_tiling.py`
+### 1.2 `sc_astro_siril/mtf_tiling.py`
 - `mtf_stretch(image: np.ndarray, target_median: float = 0.20) -> Tuple[np.ndarray, dict]`
   - Handles `2D (H, W)` or `3D (C, H, W)` float32 in `[0, 1]`.
   - Applies exact invertible Midtones Transfer Function per channel with bright-nebula saturation guard (`<1%` pixels above `0.92`). If image is already non-linear (`median >= 0.12`), skips stretch cleanly (`state["stretched"] = False`).
@@ -53,7 +53,7 @@ Models **ZWO ASI294MM Pro (Sony IMX492 monochrome cooled CMOS)** and narrowband 
   - `planes_chw`: `(C_in, H, W)` float32.
   - Reflect-pads borders by `overlap // 2` and to multiples of 16, splits into overlapping tiles, blends with smooth 2D raised-cosine (Hann) window weights (strictly `> 0` everywhere, zero tile seams!), batches `batch_size` tiles into `infer_fn(batch_nchw) -> out_nchw`, crops back to `(C_out, H, W)`.
 
-### 1.3 `rc_astro_siril/psf_estimator.py`
+### 1.3 `sc_astro_siril/psf_estimator.py`
 - `@dataclass class PSFField`:
   - `fwhm_major: np.ndarray`  # `(H, W)` float32 in pixels (`[1.0, 12.0]`)
   - `fwhm_minor: np.ndarray`  # `(H, W)` float32 in pixels (`[1.0, 12.0]`)
@@ -67,7 +67,7 @@ Models **ZWO ASI294MM Pro (Sony IMX492 monochrome cooled CMOS)** and narrowband 
 - `render_elliptical_moffat_kernel(size: int, fwhm_major: float, fwhm_minor: float, theta_rad: float, beta: float = 2.8, coma_strength: float = 0.0, coma_angle: float = 0.0, halo_fraction: float = 0.0, halo_scale: float = 3.5) -> np.ndarray`
   - Normalized (`sum == 1.0`) 2D PSF kernel `(size, size)` float32 for optical aberration & OIII narrowband filter-halo forward modeling.
 
-### 1.4 `rc_astro_siril/architectures.py`
+### 1.4 `sc_astro_siril/architectures.py`
 All models use pure PyTorch `nn.Module` (NAFNet SimpleGate + Simplified Channel Attention + multi-scale encoder-decoder skip connections, padding-safe for any `H, W` multiple of 16, ONNX-export friendly):
 1. `BlurXNet(in_ch: int = 7, out_ch: int = 1, width: int = 32, enc_blks=(2, 3, 4, 6), mid_blks=4, dec_blks=(2, 2, 2, 2))`
    - Input `7` channels: `[stretched_img, norm_fwhm_maj, norm_fwhm_min, cos2theta, sin2theta, norm_target_fwhm, halo_adj]`, where `norm_fwhm(f) = clip((log2(clip(f,1,12)) - 0) / log2(12), 0, 1)`.
@@ -79,7 +79,7 @@ All models use pure PyTorch `nn.Module` (NAFNet SimpleGate + Simplified Channel 
    - Input `2` channels: `[stretched_img, macro_bg_lowpass_64px]`.
    - `forward(x: torch.Tensor) -> torch.Tensor` takes `[B, 2, H, W]` with dilated multi-scale context bottleneck and predicts non-negative stellar flux `S_hat = F.softplus(raw_star) * sigmoid(star_mask_gate)`, returning starless stretched plane `torch.clamp(x[:, 0:1] - S_hat, 0.0, 1.0)`! (Guarantees zero artificial brightening and preserves pure background nebula untouched where `star_mask_gate -> 0`!).
 
-### 1.5 `rc_astro_siril/processors.py`
+### 1.5 `sc_astro_siril/processors.py`
 High-level API called by Siril plugins, CLI scripts, and test suites:
 - `get_models_dir() -> Path` -> defaults to `Path(r"E:\myAstraAddon\models")`.
 - `get_device_info(use_gpu: bool = True) -> dict` -> `{"device": str, "name": str, "backend": "torch" | "onnx" | "cpu", "fp16": bool}`.
@@ -142,7 +142,7 @@ High-level API called by Siril plugins, CLI scripts, and test suites:
 ---
 
 ## 4. Siril 1.4.6 Plugins (`E:\myAstraAddon\siril_plugins\`)
-- `RC_BlurXTerminator.py`
-- `RC_NoiseXTerminator.py`
-- `RC_StarXTerminator.py`
-- `RC_Astro_Narrowband_Suite.py`
+- `SC_Astro_Studio.py`
+- `SC_Astro_Studio.py`
+- `SC_Astro_Studio.py`
+- `SC_Astro_Studio.py`

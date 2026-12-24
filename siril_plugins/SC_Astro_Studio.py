@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""
+SC Astro Studio — Unified Deep-Sky AI Workstation for Siril 1.4
+===============================================================
+Single consolidated Siril 1.4 entry point combining all SC Astro tools:
+  - BlurX   : Spatially-varying elliptical Moffat PSF deconvolution & RGB star alignment
+  - StarX   : Linear FieldNet star separation & live star-reduction recomposition
+  - NoiseX  : Dedicated NarrowbandNet (Ha/OIII/SII) & RGB luma-chroma denoising
+  - Pipeline: 1-Click linear workflow (BlurX -> StarX -> NoiseX -> Star Recomposition)
+  - Batch   : Trailing-suffix (*_Ha/*_OIII/*_SII/*_L/*_R/*_G/*_B) multi-file processor
+
+Supports Windows (NVIDIA CUDA / DirectML / CPU) and macOS Apple Silicon
+(M1 / M2 / M3 / M4 Metal MPS & CoreML Neural Engine), with live EN / 中文 UI switching.
+
+Usage:
+  1. Siril 1.4 GUI: Scripts -> SC_Astro_Studio
+  2. Siril 1.4 pyscript CLI:
+       pyscript SC_Astro_Studio.py --apply --steps sxt,nxt --recombine --shrink-strength 0.75
+       pyscript SC_Astro_Studio.py --tool noisex --apply --denoise 0.90 --detail 0.23
+  3. Standalone Desktop GUI / Batch CLI:
+       python SC_Astro_Studio.py --gui [--input image.fit] [--lang en|zh]
+       python SC_Astro_Studio.py --batch-dir <folder> --steps sxt,nxt
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+# Prevent writing __pycache__ clutter inside Siril plugin directories
+sys.dont_write_bytecode = True
+
+# Enable graceful CPU fallback for any unsupported PyTorch MPS op on macOS Apple Silicon
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+_THIS_FILE = Path(__file__).resolve()
+_PLUGINS_DIR = _THIS_FILE.parent
+_REPO_ROOT = _PLUGINS_DIR.parent
+_ADDON_ROOT = (
+    Path(r"E:\myAstraAddon")
+    if (sys.platform == "win32" and Path(r"E:\myAstraAddon").exists())
+    else _REPO_ROOT
+)
+_PACKAGES_DIR = _ADDON_ROOT / ".py312_packages"
+
+# Keep Windows temporary & astropy cache files inside the workspace temp folder
+if sys.platform == "win32" and _ADDON_ROOT.exists():
+    _TMP_DIR = _ADDON_ROOT / ".tmp"
+    _ASTROPY_CACHE = _TMP_DIR / "astropy"
+    try:
+        _TMP_DIR.mkdir(parents=True, exist_ok=True)
+        _ASTROPY_CACHE.mkdir(parents=True, exist_ok=True)
+        os.environ["TEMP"] = str(_TMP_DIR)
+        os.environ["TMP"] = str(_TMP_DIR)
+        os.environ["ASTROPY_CACHE_DIR"] = str(_ASTROPY_CACHE)
+    except Exception:
+        pass
+
+for _p in (_PACKAGES_DIR, _ADDON_ROOT, _REPO_ROOT):
+    _ps = str(_p)
+    if _p.is_dir() and _ps not in sys.path:
+        sys.path.insert(0, _ps)
+
+# Cross-platform Siril `.python_module` discovery (Windows / macOS Apple Silicon / Linux)
+for _siril_pymod in (
+    Path(os.environ.get("LOCALAPPDATA", "")) / "siril" / ".python_module",
+    Path.home() / "Library" / "Application Support" / "org.siril.Siril" / ".python_module",
+    Path.home() / "Library" / "Application Support" / "siril" / ".python_module",
+    Path.home() / ".local" / "share" / "siril" / ".python_module",
+):
+    if _siril_pymod.is_dir() and str(_siril_pymod) not in sys.path:
+        sys.path.append(str(_siril_pymod))
+
+# IMPORTANT (Windows DLL Load Order): Import torch BEFORE PyQt6
+try:
+    import torch  # noqa: F401
+except Exception:
+    torch = None  # type: ignore
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+
+    # Optional `--tool blurx|starx|noisex|suite` dispatcher for single-tool CLI scripts
+    tool = "suite"
+    forwarded: List[str] = []
+    i = 0
+    while i < len(raw_args):
+        tok = raw_args[i]
+        if tok == "--tool" and i + 1 < len(raw_args):
+            tool = raw_args[i + 1].strip().lower()
+            i += 2
+            continue
+        if tok.startswith("--tool="):
+            tool = tok.split("=", 1)[1].strip().lower()
+            i += 1
+            continue
+        forwarded.append(tok)
+        i += 1
+
+    if tool in ("bxt", "blurx", "blurxterminator"):
+        from sc_astro_siril.plugins import sc_blurx as target_mod
+    elif tool in ("sxt", "starx", "starxterminator"):
+        from sc_astro_siril.plugins import sc_starx as target_mod
+    elif tool in ("nxt", "noisex", "noisexterminator"):
+        from sc_astro_siril.plugins import sc_noisex as target_mod
+    else:
+        from sc_astro_siril.plugins import sc_suite as target_mod
+
+    return int(target_mod.main(forwarded))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

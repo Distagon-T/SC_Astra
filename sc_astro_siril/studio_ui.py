@@ -2,7 +2,7 @@
 """
 NebulaGlass Studio UI — Modern Astronomical AI Workstation Interface for Siril 1.4.x
 ====================================================================================
-Replaces the dated, utilitarian PixInsight/RC-Astro gray dialog aesthetic with a
+Replaces the dated, utilitarian legacy gray dialog aesthetic with a
 purpose-built, Retina/HiDPI-crisp astrophotography workstation featuring:
   1. Interactive Before/After Draggable Curtain Split-Screen Viewport (`SplitCompareViewport`)
      with non-destructive Auto-STF linear screen stretch, Blink compare, and live dual
@@ -561,7 +561,7 @@ def launch_nebula_glass_studio(
     auto_close_ms: Optional[int] = None,
     screenshot_out_path: Optional[str] = None,
     single_instance: bool = True,
-    ipc_server_name: str = "SC_Astra_NebulaGlass_Studio_v4",
+    ipc_server_name: str = "SC_Astro_NebulaGlass_Studio_v4",
     lang: Optional[str] = None,
 ) -> int:
     """
@@ -606,10 +606,12 @@ def launch_nebula_glass_studio(
         QWidget,
     )
 
-    import RC_BlurXTerminator as mod_bxt
-    import RC_NoiseXTerminator as mod_nxt
-    import RC_StarXTerminator as mod_sxt
-    import RC_Astro_Narrowband_Suite as mod_suite
+    from .plugins import (
+        sc_blurx as mod_bxt,
+        sc_noisex as mod_nxt,
+        sc_starx as mod_sxt,
+        sc_suite as mod_suite,
+    )
 
     class HistogramSparkWidget(QWidget):
         """Custom-painted 72-bin logarithmic astronomical histogram sparkline (Before vs After)."""
@@ -1283,7 +1285,7 @@ def launch_nebula_glass_studio(
             self._roi_trim_box: Optional[Tuple[int, int, int, int]] = None
             self._last_siril_prog_t: float = 0.0
 
-            self.setWindowTitle("SC_Astra v4 — NebulaGlass 深空窄带 AI 工作台 (Siril 1.4 • Windows CUDA & Mac M-Series)")
+            self.setWindowTitle("SC Astro — NebulaGlass 深空窄带 AI 工作台 (Siril 1.4 • Windows CUDA & Mac M-Series)")
             self.resize(1360, 830)
             self.setMinimumSize(1140, 710)
 
@@ -1308,7 +1310,7 @@ def launch_nebula_glass_studio(
             brand_col.setSpacing(4)
             title_row = QHBoxLayout()
             title_row.setSpacing(8)
-            self.lbl_title = QLabel("✦ SC_Astra v4")
+            self.lbl_title = QLabel("✦ SC Astro")
             self.lbl_title.setObjectName("StudioTitle")
             self.lbl_filter_pill = QLabel("FILTER: --")
             self.lbl_device_pill = QLabel("GPU: Probing...")
@@ -1488,7 +1490,7 @@ def launch_nebula_glass_studio(
             self.progress_bar = QProgressBar()
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(0)
-            self.progress_bar.setFormat("就绪 • SC_Astra v4 Ready")
+            self.progress_bar.setFormat("就绪 • SC Astro Ready")
 
             self.btn_cancel = QPushButton("■ 中止")
             self.btn_cancel.setObjectName("DangerBtn")
@@ -1538,12 +1540,12 @@ def launch_nebula_glass_studio(
                 if start_tab == 4:
                     p_dir = Path(standalone_fits_path).parent
                     self.batch_in_edit.setText(str(p_dir))
-                    self.batch_out_edit.setText(str(p_dir / "sc_astra_out"))
+                    self.batch_out_edit.setText(str(p_dir / "sc_astro_out"))
                     self._rebuild_batch_table()
             elif standalone_fits_path and Path(standalone_fits_path).is_dir():
                 p_dir = Path(standalone_fits_path)
                 self.batch_in_edit.setText(str(p_dir))
-                self.batch_out_edit.setText(str(p_dir / "sc_astra_out"))
+                self.batch_out_edit.setText(str(p_dir / "sc_astro_out"))
                 self._rebuild_batch_table()
                 if self._batch_files:
                     self._load_standalone_fits(str(self._batch_files[0]))
@@ -2129,7 +2131,7 @@ def launch_nebula_glass_studio(
             self.lbl_batch_out = QLabel("输出目录:")
             out_row.addWidget(self.lbl_batch_out)
             self.batch_out_edit = QLineEdit()
-            self.batch_out_edit.setPlaceholderText("默认输出到 <输入目录>/sc_astra_out")
+            self.batch_out_edit.setPlaceholderText("默认输出到 <输入目录>/sc_astro_out")
             self.btn_batch_pick_out = QPushButton("浏览")
             out_row.addWidget(self.batch_out_edit, 1)
             out_row.addWidget(self.btn_batch_pick_out)
@@ -2219,7 +2221,7 @@ def launch_nebula_glass_studio(
             if d:
                 self.batch_in_edit.setText(d)
                 if not self.batch_out_edit.text().strip():
-                    self.batch_out_edit.setText(str(Path(d) / "sc_astra_out"))
+                    self.batch_out_edit.setText(str(Path(d) / "sc_astro_out"))
                 exts = [e.strip() for e in self.batch_ext_edit.text().split(",") if e.strip()]
                 self._batch_files = discover_batch_fits_files([d], extensions=exts)
                 self._rebuild_batch_table()
@@ -2235,7 +2237,7 @@ def launch_nebula_glass_studio(
                 self._batch_files = [Path(f).resolve() for f in fps]
                 self.batch_in_edit.setText(f"已选 {len(fps)} 个文件 ({Path(fps[0]).parent})")
                 if not self.batch_out_edit.text().strip():
-                    self.batch_out_edit.setText(str(Path(fps[0]).parent / "sc_astra_out"))
+                    self.batch_out_edit.setText(str(Path(fps[0]).parent / "sc_astro_out"))
                 self._rebuild_batch_table()
 
         def _on_batch_pick_out_dir(self) -> None:
@@ -2263,7 +2265,7 @@ def launch_nebula_glass_studio(
                 return
 
             out_txt = self.batch_out_edit.text().strip()
-            out_dir = Path(out_txt) if out_txt else (self._batch_files[0].parent / "sc_astra_out")
+            out_dir = Path(out_txt) if out_txt else (self._batch_files[0].parent / "sc_astro_out")
             stages = []
             if self.chk_batch_bxt.isChecked():
                 stages.append("bxt")
@@ -2369,8 +2371,8 @@ def launch_nebula_glass_studio(
             self.setWindowTitle(
                 tr(
                     lg,
-                    "SC_Astra v4 — NebulaGlass 深空窄带 AI 工作台 (Siril 1.4 • Windows CUDA & Mac M-Series)",
-                    "SC_Astra v4 — NebulaGlass Astrophotography AI Studio (Siril 1.4 • Windows CUDA & Apple Silicon)",
+                    "SC Astro — NebulaGlass 深空窄带 AI 工作台 (Siril 1.4 • Windows CUDA & Mac M-Series)",
+                    "SC Astro — NebulaGlass Astrophotography AI Studio (Siril 1.4 • Windows CUDA & Apple Silicon)",
                 )
             )
             self.lbl_sub.setText(
@@ -2477,7 +2479,7 @@ def launch_nebula_glass_studio(
             )
             self.btn_close.setText(tr(lg, "关闭", "Close"))
             if self.progress_bar.value() == 0:
-                self.progress_bar.setFormat(tr(lg, "就绪 • SC_Astra v4 Ready", "Ready • SC_Astra v4 AI Engine"))
+                self.progress_bar.setFormat(tr(lg, "就绪 • SC Astro Ready", "Ready • SC Astro AI Engine"))
 
             # Page Headers (BlurX / StarX / NoiseX)
             page_texts = [
@@ -2725,6 +2727,14 @@ def launch_nebula_glass_studio(
                 self.nxt_panel.row_chroma_denoise.label.setText(
                     tr(lg, "RGB 彩噪专项抑制 (Chroma Denoise):", "RGB Chroma Mottle Clean:")
                 )
+            self.nxt_panel.chk_nb_model.setText(tr(
+                lg, "窄带弱信号降噪 NarrowbandNet（Ha、OIII、SII）",
+                "NarrowbandNet for faint mono Ha, OIII and SII"
+            ))
+            self.nxt_panel.chk_nb_model.setToolTip(tr(
+                lg, "无 FILTER 头时请选择对应窄带或 Narrowband。取消勾选可使用旧版 FieldNet 对比。",
+                "For untagged mono data choose the filter or Narrowband. Uncheck to compare with FieldNet."
+            ))
             self.nxt_panel.chk_rts_clean.setText(
                 tr(
                     lg,
@@ -2796,7 +2806,7 @@ def launch_nebula_glass_studio(
             self.btn_batch_pick_files.setText(tr(lg, "选多文件", "Files..."))
             self.lbl_batch_out.setText(tr(lg, "输出目录:", "Output Dir:"))
             self.batch_out_edit.setPlaceholderText(
-                tr(lg, "默认输出到 <输入目录>/sc_astra_out", "Default: <input_folder>/sc_astra_out")
+                tr(lg, "默认输出到 <输入目录>/sc_astro_out", "Default: <input_folder>/sc_astro_out")
             )
             self.btn_batch_pick_out.setText(tr(lg, "浏览", "Browse"))
             self.lbl_batch_ext.setText(tr(lg, "文件扩展名:", "Extensions:"))
@@ -3293,7 +3303,7 @@ def launch_nebula_glass_studio(
 
         def _resolve_default_save_path(self, suffix_tag: str = "sc") -> Path:
             out_dir: Optional[Path] = None
-            stem = "sc_astra_image"
+            stem = "sc_astro_image"
             if self.filename and str(self.filename).strip():
                 p_fn = Path(str(self.filename).strip())
                 clean_stem = p_fn.stem
@@ -3356,7 +3366,7 @@ def launch_nebula_glass_studio(
             self,
             out_path: Path,
             pixels: np.ndarray,
-            history_note: str = "Processed with SC_Astra v4 NebulaGlass Studio",
+            history_note: str = "Processed with SC Astro NebulaGlass Studio",
         ) -> Path:
             from astropy.io import fits
 
@@ -3403,7 +3413,7 @@ def launch_nebula_glass_studio(
                 saved = self._save_fits_to_path(
                     Path(fp),
                     self.orig_pixels,
-                    history_note="Saved from SC_Astra v4 NebulaGlass Studio",
+                    history_note="Saved from SC Astro NebulaGlass Studio",
                 )
                 self._last_saved_path = str(saved)
                 loaded_msg_zh = ""
@@ -3426,7 +3436,7 @@ def launch_nebula_glass_studio(
                 )
                 if self.siril is not None:
                     try:
-                        self.siril.log(f"[SC_Astra] Saved FITS image: {saved}")
+                        self.siril.log(f"[SC Astro] Saved FITS image: {saved}")
                     except Exception:
                         pass
             except Exception as exc:
@@ -3799,14 +3809,14 @@ def launch_nebula_glass_studio(
                         self.siril.log(
                             tr(
                                 self._lang,
-                                f"[SC_Astra] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。",
-                                f"[SC_Astra] Full-image processing complete ({dt:.2f}s) — committed to Siril with Ctrl+Z undo state.",
+                                f"[SC Astro] 全图处理完成 ({dt:.2f}s) — 已写回 Siril 并建立 Ctrl+Z 撤销点。",
+                                f"[SC Astro] Full-image processing complete ({dt:.2f}s) — committed to Siril with Ctrl+Z undo state.",
                             ),
                             mod_bxt.s.LogColor.GREEN if getattr(mod_bxt, "s", None) is not None else None,
                         )
                     except Exception:
                         try:
-                            self.siril.log(f"[SC_Astra] Processing complete ({dt:.2f}s) — committed to Siril.")
+                            self.siril.log(f"[SC Astro] Processing complete ({dt:.2f}s) — committed to Siril.")
                         except Exception:
                             pass
                     if self.chk_auto_close.isChecked():
@@ -3830,7 +3840,7 @@ def launch_nebula_glass_studio(
                     if self.siril is not None:
                         try:
                             self.siril.log(
-                                f"[SC_Astra] Full-image complete ({dt:.2f}s) — saved '{self._last_saved_path}' and loaded into Siril.",
+                                f"[SC Astro] Full-image complete ({dt:.2f}s) — saved '{self._last_saved_path}' and loaded into Siril.",
                                 mod_bxt.s.LogColor.GREEN if getattr(mod_bxt, "s", None) is not None else None,
                             )
                         except Exception:
@@ -3846,7 +3856,7 @@ def launch_nebula_glass_studio(
                     if self.siril is not None:
                         try:
                             self.siril.log(
-                                f"[SC_Astra] Full-image complete ({dt:.2f}s) — saved output FITS: {self._last_saved_path}"
+                                f"[SC Astro] Full-image complete ({dt:.2f}s) — saved output FITS: {self._last_saved_path}"
                             )
                         except Exception:
                             pass
@@ -4128,7 +4138,7 @@ def launch_nebula_glass_studio(
                 elif st == "compose":
                     self._pending_layer = None
                 undo_map = {
-                    "compose": "SC_Astra Recompose",
+                    "compose": "SC Astro Recompose",
                     "bxt": mod_suite.UNDO_BXT_SUITE,
                     "sxt": mod_suite.UNDO_SXT_SUITE,
                     "nxt": mod_suite.UNDO_NXT_SUITE,
@@ -4141,7 +4151,7 @@ def launch_nebula_glass_studio(
                 ):
                     try:
                         with self.siril.image_lock():
-                            self.siril.undo_save_state(undo_map.get(st, "SC_Astra Studio"))
+                            self.siril.undo_save_state(undo_map.get(st, "SC Astro Studio"))
                             self.siril.set_image_pixeldata(res_np)
                         committed_live = True
                         self._last_commit_mode = "siril_live"
@@ -4149,7 +4159,7 @@ def launch_nebula_glass_studio(
                         committed_live = False
                         try:
                             self.siril.log(
-                                f"[SC_Astra] Live Siril commit skipped ({exc}); auto-saving processed FITS instead."
+                                f"[SC Astro] Live Siril commit skipped ({exc}); auto-saving processed FITS instead."
                             )
                         except Exception:
                             pass
@@ -4200,11 +4210,11 @@ def launch_nebula_glass_studio(
                     if st == "compose" or (st == "sxt" and self._pipeline_star.recombine):
                         s_tag = "recombined"
                     elif len(self._pipeline_stages_run) == 1:
-                        s_tag = stage_suffix_map.get(self._pipeline_stages_run[0], "sc_astra")
+                        s_tag = stage_suffix_map.get(self._pipeline_stages_run[0], "sc_astro")
                     else:
-                        s_tag = "sc_astra"
+                        s_tag = "sc_astro"
                     out_fp = self._resolve_default_save_path(s_tag)
-                    history = f"SC_Astra ({'+'.join(x.upper() for x in self._pipeline_stages_run)})"
+                    history = f"SC Astro ({'+'.join(x.upper() for x in self._pipeline_stages_run)})"
                     if "sxt" in self._pipeline_stages_run:
                         history += (f" recompose={self._requested_star.recombine}"
                                     f" shrink={self._pipeline_star.shrink_strength}")
@@ -4234,7 +4244,7 @@ def launch_nebula_glass_studio(
                 self._on_worker_failed(f"结果回写阶段发生异常: {exc}", traceback.format_exc())
 
         def attach_single_instance_server(self, server: QLocalServer, server_name: str) -> None:
-            """Bind IPC server so subsequent Siril launches never stack duplicate SC_Astra windows."""
+            """Bind IPC server so subsequent Siril launches never stack duplicate SC Astro windows."""
             server.setParent(self)
             self._ipc_server = server
             self._ipc_server_name = server_name
@@ -4345,7 +4355,7 @@ def launch_nebula_glass_studio(
                 if siril_iface is not None:
                     try:
                         siril_iface.log(
-                            "[SC_Astra] 已有 SC_Astra 窗口正在执行推理，已将其置顶显示（防止多开冲突）。"
+                            "[SC Astro] 已有 SC Astro 窗口正在执行推理，已将其置顶显示（防止多开冲突）。"
                         )
                     except Exception:
                         pass
