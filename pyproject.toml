@@ -7,7 +7,7 @@ name = "sc-astro"
 version = "4.1.0"
 description = "SC Astro — Open-Source Deep-Sky AI Suite (BlurX / StarX / NoiseX + NebulaGlass Studio UI) for Siril 1.4 on Windows CUDA & macOS Apple Silicon"
 readme = "README.md"
-license = { text = "GPL-3.0-or-later" }
+license = { text = "LicenseRef-MITNC-1.0" }
 requires-python = ">=3.10"
 authors = [
     { name = "SC Astro Contributors" }

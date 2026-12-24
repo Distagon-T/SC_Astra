@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/Acceleration-NVIDIA_CUDA_%7C_Apple_M1--M4_MPS_FP32_%2F_CoreML-7c4dff?style=flat-square" alt="Acceleration"/>
   <img src="https://img.shields.io/badge/Training_Scale-1%2C865_FITS_%7C_400%2C400%2B_Tiles-00e676?style=flat-square" alt="Scale"/>
   <img src="https://img.shields.io/badge/UI_Languages-English_%7C_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-38bdf8?style=flat-square" alt="Languages"/>
-  <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-f59e0b?style=flat-square" alt="License"/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_%2B_No_Claude_(MITNC--1.0)-ef4444?style=flat-square" alt="License: MIT + No Claude (MITNC-1.0)"/></a>
 </p>
 
 **SC Astro** is a 100% open-source deep-learning astrophotography workstation built natively for **Siril 1.4** across **Windows (NVIDIA CUDA / DirectML / CPU)** and **macOS Apple Silicon (`M1 / M2 / M3 / M4` Metal MPS & CoreML MLProgram ANE)**. Originally engineered around monochrome cooled CMOS narrowband imaging (**ZWO ASI294MM Pro / Sony IMX492**, `Ha 656.3nm` / `OIII 500.7nm` / `SII 672.4nm` / `SHO` / `HOO`), **SC Astro** scales seamlessly across **universal monochrome stacks and broadband `L / R / G / B / RGB` astrophotography**:
@@ -329,6 +329,6 @@ python -m unittest discover -s tests -v
 
 ## License & Tribute / Acknowledgments
 
-Released under the **[GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE)**.
+Released under the **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`, source-available MIT-derived license excluding Anthropic / Claude).
 
 **Special Tribute to [RC Astro](https://www.rc-astro.com/)**: Heartfelt appreciation to Russell Croman and RC Astro for pioneering the `BlurXTerminator`, `StarXTerminator`, and `NoiseXTerminator` paradigm that inspired this open-source project for the Siril community. **SC Astro** is an independent open-source project and is not affiliated with or endorsed by RC Astro; all source code and neural weights were developed and trained independently on local hardware. Built upon open astronomical software, catalogs, and research from the Siril Team (`sirilpy`), Astropy, NASA MAST (HST/JWST), ESA Gaia DR3, NAFNet (Chen et al., ECCV 2022), WiSE-FT (Wortsman et al., CVPR 2022), and the amateur astrophotography community.

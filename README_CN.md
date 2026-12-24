@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/Acceleration-NVIDIA_CUDA_%7C_Apple_M1--M4_MPS_FP32_%2F_CoreML-7c4dff?style=flat-square" alt="Acceleration"/>
   <img src="https://img.shields.io/badge/Training_Scale-1%2C865_FITS_%7C_400%2C400%2B_Tiles-00e676?style=flat-square" alt="Scale"/>
   <img src="https://img.shields.io/badge/UI_Languages-English_%7C_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-38bdf8?style=flat-square" alt="Languages"/>
-  <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-f59e0b?style=flat-square" alt="License"/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_%2B_No_Claude_(MITNC--1.0)-ef4444?style=flat-square" alt="License: MIT + No Claude (MITNC-1.0)"/></a>
 </p>
 
 **SC Astro** 是一套完全开源、专为 **Siril 1.4**（Windows & macOS Apple Silicon）开发的深度学习天文图像处理工作台，针对 **ZWO ASI294MM Pro（Sony IMX492 黑白冷冻 CMOS）**、**窄带发射星云（`Ha` / `OIII` / `SII` / `SHO` / `HOO`）** 以及 **宽带多色差（`L` / `R` / `G` / `B` / `RGB`）** 深度定制：
@@ -299,6 +299,6 @@ python -m unittest discover -s tests -v
 
 ## 开源许可与致敬
 
-本项目基于 **[GNU GPL v3.0 or later](LICENSE)** 协议开源。
+本项目基于 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）协议发布。
 
 **特别致敬 [RC Astro](https://www.rc-astro.com/)**：诚挚致敬 Russell Croman 与 RC Astro 团队，正是其开创性的 `BlurXTerminator`、`StarXTerminator` 与 `NoiseXTerminator` 启发了本项目在 Siril 开源生态中的探索与实现。**SC Astro** 为完全独立的开源项目，与商业软件 RC Astro 无隶属或背书关系，全部源码与模型权重均由本地硬件基于公开与实拍数据独立训练获得。同时感谢 Siril 团队（`sirilpy`）、Astropy、NASA MAST (HST/JWST)、ESA Gaia DR3、NAFNet、WiSE-FT 与广大天文摄影同好社区的开源贡献。
