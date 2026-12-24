@@ -20,7 +20,7 @@ import platform
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -268,6 +268,7 @@ class NoiseXParams:
     tile_size: int = 512
     overlap: int = 96
     use_gpu: bool = True
+    adaptive: bool = False             # Siril opts into FieldNet for linear data
 
 
 @dataclass
@@ -282,6 +283,39 @@ class StarXParams:
     filter_override: str = "Auto"       # "Auto", "Universal", "Ha", "OIII", "SII", "R", "G", "B", "L", "RGB", "SHO", "HOO"
     tile_size: int = 512
     use_gpu: bool = True
+    adaptive: bool = False
+    recombine: bool = False
+    shrink_strength: float = 0.65
+
+
+def plan_field_stages(stages, star, *, preview=False):
+    """Keep each user step. Defer optional star addition until after NoiseX."""
+    stages = list(stages)
+    if "sxt" in stages and "nxt" in stages[stages.index("sxt")+1:] and (star.recombine or preview):
+        stages.append("compose")
+        star = replace(star, generate_stars=True, recombine=False)
+    return stages, star
+
+
+def recompose_image(image, layer, params, *, cache_preview=False):
+    """Add a saved, full-sized layer to the current (possibly denoised) sky."""
+    from .field_joint import compose, contraction
+    if layer is None or image.shape != layer.shape:
+        raise ValueError("Recomposition requires a matching star layer")
+    scale = 1.
+    if image.dtype.kind == "f" and max(image.max(), layer.max()) > 1.5:
+        scale = max(65535., float(image.max()), float(layer.max()))
+    sky, *fmt = _prepare_image_chw(image if scale == 1 else image/scale)
+    fmt.append(scale)
+    stars = _prepare_image_chw(layer if scale == 1 else layer/scale)[0]
+    factor = contraction(stars)
+    info = dict(tool="Recompose", recombine=params.recombine, shrink_strength=params.shrink_strength)
+    if cache_preview:
+        info["preview_layers"] = (sky, stars, factor, fmt)
+    if not params.recombine:
+        return image, info
+    out = compose(sky, stars, factor, params.shrink_strength, params.unscreen_stars)
+    return _restore_image_format(out, *fmt), info
 
 
 # =============================================================================
@@ -329,6 +363,7 @@ def _restore_image_format(
     is_2d: bool,
     orig_dtype: np.dtype,
     was_hwc: bool,
+    float_scale: float = 1.,
 ) -> np.ndarray:
     """Restore `(C, H, W)` float32 `[0, 1]` back to caller's exact shape and dtype."""
     clipped = np.clip(chw_f32, 0.0, 1.0)
@@ -343,6 +378,8 @@ def _restore_image_format(
         return np.clip(np.rint(shaped * 65535.0), 0, 65535).astype(np.uint16)
     if orig_dtype == np.uint8:
         return np.clip(np.rint(shaped * 255.0), 0, 255).astype(np.uint8)
+    if float_scale != 1.:
+        shaped = shaped * float_scale
     if orig_dtype == np.float64:
         return shaped.astype(np.float64)
     return shaped.astype(np.float32, copy=False)
@@ -354,6 +391,9 @@ def _restore_image_format(
 
 
 def _build_torch_architecture(model_key: str) -> Any:
+    if model_key == "field_joint":
+        from .field_rgb import FieldNet
+        return FieldNet(outputs=4)
     from .architectures import BlurXNet, NoiseXNet, StarXNet, StarXNetV2, StarXRGBNet
 
     if model_key == "blurx":
@@ -398,7 +438,7 @@ def _get_neural_runner(
     fallback_fn: Callable[[np.ndarray], np.ndarray],
 ) -> Tuple[Callable[[np.ndarray], np.ndarray], dict]:
     """Resolve cached PyTorch `.pt`, ONNX `.onnx`, or analytical fallback runner."""
-    models_dir = get_models_dir()
+    models_dir = Path(__file__).parent / "weights" if model_key == "field_joint" else get_models_dir()
     pt_path = models_dir / f"{stem_name}.pt"
     onnx_path = models_dir / f"{stem_name}.onnx"
     dev_info = get_device_info(use_gpu=use_gpu)
@@ -421,7 +461,7 @@ def _get_neural_runner(
         if cache_key not in _MODEL_CACHE:
             try:
                 # Always load onto CPU Unified Memory first, then transfer cleanly to cuda/mps/cpu
-                ckpt = torch.load(str(pt_path), map_location="cpu", weights_only=False)
+                ckpt = torch.load(str(pt_path), map_location="cpu", weights_only=model_key == "field_joint")
                 if isinstance(ckpt, torch.nn.Module):
                     net = ckpt.to(target_dev)
                 else:
@@ -1226,8 +1266,15 @@ def run_noisex(
     fits_ctx: Optional[FITSContext] = None,
     progress_cb: Optional[Callable[[str, float], None]] = None,
     cancel_cb: Optional[Callable[[], bool]] = None,
+    *,
+    field_stats: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, dict]:
     """Run Sony IMX492 physics-conditioned Narrowband NoiseXTerminator denoising."""
+    if params.adaptive:
+        den, _, fmt, info = _run_field(image, params, fits_ctx, progress_cb, cancel_cb, field_stats)
+        if progress_cb:
+            progress_cb("NoiseX • done", 1.)
+        return _restore_image_format(den, *fmt), info
     t0 = time.perf_counter()
     chw_f32, is_2d, orig_dtype, was_hwc = _prepare_image_chw(image)
     c_count, h, w = chw_f32.shape
@@ -1867,7 +1914,7 @@ def _channel_starx_stf_target(ch_name: str) -> float:
     return 0.18
 
 
-def run_starx(
+def _run_starx_classic(
     image: np.ndarray,
     params: StarXParams = StarXParams(),
     fits_ctx: Optional[FITSContext] = None,
@@ -2164,3 +2211,104 @@ def run_starx(
     if "warning" in runner_meta:
         info["warning"] = runner_meta["warning"]
     return starless_out, stars_out, info
+
+
+def _run_field(image, sp, fits_ctx, progress_cb, cancel_cb, field_stats):
+    from .field_joint import measure_field, separate
+
+    start = time.perf_counter()
+
+    def check():
+        if cancel_cb and cancel_cb():
+            raise RuntimeError("Processing cancelled")
+
+    def report(msg, frac):
+        check()
+        if progress_cb:
+            progress_cb(msg, frac)
+
+    report("FieldNet • measuring background", .01)
+    # Some floating FITS integrations are in ADU. Restore those same units
+    # for all products, including the exported star layer and ROI previews.
+    image = np.asarray(image)
+    scale = 1.
+    if image.dtype.kind == "f" and image.max() > 1.5:
+        scale = max(65535., float(image.max()))
+    raw, *fmt = _prepare_image_chw(image if scale == 1. else image/scale)
+    fmt.append(scale)
+    if len(raw) not in (1, 3) or not np.isfinite(raw).all():
+        raise ValueError("FieldNet expects finite mono or RGB data")
+    if fits_ctx is None:
+        fits_ctx = analyze_fits_context(raw[0] if fmt[0] else raw)
+    band = sp.filter_override
+    if band.lower() in ("auto", "universal"):
+        band = fits_ctx.filter_name
+    stats = (measure_field(image) if field_stats is None else field_stats)/scale
+    infer, meta = _get_neural_runner("field_joint", "field_joint", sp.use_gpu, _analytical_noisex_batch)
+    if not meta["weights_loaded"]:
+        raise RuntimeError("FieldNet requires the bundled field_joint weights and PyTorch or ONNX Runtime.")
+    is_noise = isinstance(sp, NoiseXParams)
+    if is_noise and sp.hot_pixel_rts_clean and sp.denoise > 0:
+        for c in range(len(raw)):
+            # The RTS detector partitions eight arrays of neighbours. Bound
+            # its memory and cancellation latency on multi-megapixel FITS.
+            src = raw[c].copy()
+            for y in range(0, len(src), 512):
+                report(f"FieldNet • RTS {c+1}/{len(raw)}", .01+.09*(c+y/len(src))/len(raw))
+                y0 = max(0, y-64)
+                clean = clean_rts_warm_pixels(src[y0:y+576], threshold_sigma=6.5)
+                raw[c, y:y+512] = clean[y-y0:y-y0+512]
+    if is_noise:
+        from .field_denoise import denoise
+        den = denoise(raw, stats, sp, infer, report, check)
+        stars, count, overlap = None, 0, max(80, min(192, int(sp.overlap)//16*16))
+    else:
+        den = raw
+        stars, count = separate(raw, stats, sp, infer, report, check)
+        overlap = 128 if sp.large_overlap else 80
+    report("FieldNet • ready", .98)
+    info = dict(meta, tool="NoiseXTerminator" if is_noise else "StarXTerminator", model_version="FieldNet",
+                fits_context=fits_ctx, channel_filters=_channel_filter_codes(band, len(raw)),
+                sigma_before=stats[:, 1].tolist(), shot_slopes=stats[:, 2].tolist(),
+                halo_profiles=count, overlap=overlap,
+                elapsed_s=time.perf_counter()-start)
+    return den, stars, fmt, info
+
+
+def run_starx(
+    image: np.ndarray,
+    params: StarXParams = StarXParams(),
+    fits_ctx: Optional[FITSContext] = None,
+    progress_cb: Optional[Callable[[str, float], None]] = None,
+    cancel_cb: Optional[Callable[[], bool]] = None,
+    *,
+    cache_preview: bool = False,
+    field_stats: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, Optional[np.ndarray], dict]:
+    """Output the selected image and, optionally, the uncontracted star layer."""
+    from .field_joint import compose, contraction
+
+    if params.adaptive and not params.unscreen_stars:
+        den, stars, fmt, info = _run_field(image, params, fits_ctx, progress_cb, cancel_cb, field_stats)
+        sky = den-stars
+    else:
+        need = params.generate_stars or params.recombine or cache_preview
+        legacy, layer, info = _run_starx_classic(
+            image, replace(params, generate_stars=need), fits_ctx, progress_cb, cancel_cb)
+        if not params.recombine and not cache_preview:
+            return legacy, layer, info
+        sky, *fmt = _prepare_image_chw(legacy)
+        stars = _prepare_image_chw(layer)[0]
+    result = sky
+    if params.recombine or cache_preview:
+        factor = contraction(stars)
+        if cache_preview:
+            info["preview_layers"] = (sky, stars, factor, fmt)
+        if params.recombine:
+            result = compose(sky, stars, factor, params.shrink_strength, params.unscreen_stars)
+    info.update(generate_stars=params.generate_stars, unscreen_stars=params.unscreen_stars,
+                recombine=params.recombine, shrink_strength=params.shrink_strength)
+    if progress_cb:
+        progress_cb("StarX • done", 1.)
+    layer = _restore_image_format(stars, *fmt) if params.generate_stars else None
+    return _restore_image_format(result, *fmt), layer, info

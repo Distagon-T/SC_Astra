@@ -722,7 +722,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def params_from_cli_args(args: argparse.Namespace) -> "NoiseXParams":
     _require_rc_backend()
-    params = NoiseXParams()
+    params = NoiseXParams(adaptive=True)
     if args.preset:
         matched = resolve_noisex_preset(args.preset)
         if matched is None:
@@ -1171,6 +1171,7 @@ def get_qt_Exports() -> Dict[str, Any]:
         def get_params(self) -> "NoiseXParams":
             _require_rc_backend()
             return NoiseXParams(
+                adaptive=True,
                 denoise=self.row_denoise.value(),
                 detail=self.row_detail.value(),
                 chroma_denoise=self.row_chroma_denoise.value(),

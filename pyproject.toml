@@ -42,3 +42,6 @@ Releases = "https://github.com/Distagon-T/SC_Astra/releases"
 
 [tool.setuptools.packages.find]
 include = ["rc_astro_siril*"]
+
+[tool.setuptools.package-data]
+rc_astro_siril = ["weights/field_joint.pt", "weights/field_joint.onnx"]

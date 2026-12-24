@@ -26,6 +26,7 @@ from .processors import (
     run_blurx,
     run_noisex,
     run_starx,
+    plan_field_stages, recompose_image,
 )
 from .sensor_physics import (
     analyze_fits_context,
@@ -111,6 +112,7 @@ def channel_profile_params(
     }
     s_halo, hii_prot, s_fov = sxt_lut.get(ch, (0.85, 0.22, "Auto"))
     sxt = StarXParams(
+        adaptive=True,
         generate_stars=True,
         unscreen_stars=False,
         large_overlap=True,
@@ -139,6 +141,7 @@ def channel_profile_params(
         den, det, chr_d, fov = 0.82, 0.24, 0.68, "Auto"
 
     nxt = NoiseXParams(
+        adaptive=True,
         denoise=den,
         detail=det,
         chroma_denoise=chr_d,
@@ -220,6 +223,10 @@ def build_batch_plan(
         if route_by_suffix:
             ch_key, matched_suf = match_channel_by_filename_suffix(str(fp), custom_suffix_map=custom_map)
             bxt_p, sxt_p, nxt_p = channel_profile_params(ch_key, use_gpu=use_gpu)
+            if uniform_sxt is not None:
+                sxt_p = replace(sxt_p, recombine=uniform_sxt.recombine,
+                                shrink_strength=uniform_sxt.shrink_strength,
+                                generate_stars=uniform_sxt.generate_stars)
         else:
             ch_key, matched_suf = "Universal", "统一参数"
             d_bxt, d_sxt, d_nxt = channel_profile_params("Universal", use_gpu=use_gpu)
@@ -319,9 +326,10 @@ def execute_batch_jobs(
         ctx = analyze_fits_context(pixels_in, header_dict=dict(header))
 
         cur = pixels_in.copy()
-        n_st = max(1, len(job.stages))
+        plan, sp = plan_field_stages(job.stages, job.sxt_params)
+        n_st = max(1, len(plan))
 
-        for s_idx, st in enumerate(job.stages):
+        for s_idx, st in enumerate(plan):
             if cancel_cb is not None and bool(cancel_cb()):
                 break
 
@@ -341,7 +349,7 @@ def execute_batch_jobs(
             elif st == "sxt":
                 cur, stars_layer, _ = run_starx(
                     cur,
-                    params=job.sxt_params,
+                    params=sp,
                     fits_ctx=ctx,
                     progress_cb=_st_prog,
                     cancel_cb=cancel_cb,
@@ -354,6 +362,8 @@ def execute_batch_jobs(
                         transposed_hwc,
                         history_note=f"SC_Astra v4 StarX stars ({job.channel_key})",
                     )
+            elif st == "compose":
+                cur, _ = recompose_image(cur, stars_layer, job.sxt_params)
             elif st == "nxt":
                 cur, _ = run_noisex(cur, params=job.nxt_params, fits_ctx=ctx, progress_cb=_st_prog, cancel_cb=cancel_cb)
 
@@ -366,7 +376,8 @@ def execute_batch_jobs(
             cur,
             header,
             transposed_hwc,
-            history_note=f"SC_Astra v4 Batch [{stages_str}] channel={job.channel_key} ({job.matched_suffix})",
+            history_note=(f"SC_Astra Batch [{stages_str}] channel={job.channel_key}"
+                          f" recompose={'sxt' in plan and job.sxt_params.recombine} shrink={sp.shrink_strength}"),
         )
         dt = time.perf_counter() - t_file
         results.append(

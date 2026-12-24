@@ -325,7 +325,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-generate-stars", "--no-stars", dest="generate_stars", action="store_false")
     p.add_argument("--unscreen-stars", "--unscreen_stars", dest="unscreen_stars", action="store_true", default=None)
     p.add_argument("--protect-hii-knots", "--protect_hii_knots", dest="protect_hii_knots", type=float, default=None)
+    p.add_argument("--halo-suppression", type=float, default=None)
+    p.add_argument("--large-overlap", action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument("--hot-pixel-rts-clean", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--denoise", type=float, default=None)
+    p.add_argument("--recombine", action="store_true", default=None)
+    p.add_argument("--shrink-strength", type=float, default=None)
     p.add_argument("--detail", type=float, default=None)
     p.add_argument("--chroma-denoise", "--chroma_denoise", dest="chroma_denoise", type=float, default=None)
     p.add_argument("--filter-override", "--filter_override", dest="filter_override", type=str, default=None)
@@ -340,8 +345,12 @@ def build_pipeline_config_from_args(
 ) -> Tuple[List[str], "BlurXParams", "StarXParams", "NoiseXParams"]:
     _require_rc_backend()
     bxt_p = BlurXParams()
-    sxt_p = StarXParams()
-    nxt_p = NoiseXParams()
+    sxt_p = StarXParams(adaptive=True, recombine=bool(args.recombine))
+    if args.shrink_strength is not None:
+        if not 0 <= args.shrink_strength <= 1:
+            raise ValueError("--shrink-strength must be in [0, 1]")
+        sxt_p.shrink_strength = args.shrink_strength
+    nxt_p = NoiseXParams(adaptive=True)
 
     run_b, run_s, run_n = True, True, True
 
@@ -397,6 +406,12 @@ def build_pipeline_config_from_args(
         sxt_p.unscreen_stars = bool(args.unscreen_stars)
     if args.protect_hii_knots is not None:
         sxt_p.protect_hii_knots = float(np.clip(args.protect_hii_knots, 0.0, 1.0))
+    if args.halo_suppression is not None:
+        sxt_p.halo_suppression = float(np.clip(args.halo_suppression, 0.0, 1.0))
+    if args.large_overlap is not None:
+        sxt_p.large_overlap = args.large_overlap
+    if args.hot_pixel_rts_clean is not None:
+        nxt_p.hot_pixel_rts_clean = args.hot_pixel_rts_clean
     if args.denoise is not None:
         nxt_p.denoise = float(np.clip(args.denoise, 0.0, 1.0))
     if args.detail is not None:
@@ -405,6 +420,7 @@ def build_pipeline_config_from_args(
         nxt_p.chroma_denoise = float(np.clip(args.chroma_denoise, 0.0, 1.0))
     if args.filter_override is not None:
         nxt_p.filter_override = mod_nxt.normalize_filter_override(args.filter_override)
+        sxt_p.filter_override = nxt_p.filter_override
     if args.tile_size is not None:
         tsz = max(128, int(args.tile_size))
         bxt_p.tile_size = tsz
@@ -429,6 +445,8 @@ def build_pipeline_config_from_args(
 
 
 def has_cli_action_flags(args: argparse.Namespace) -> bool:
+    if args.recombine or args.shrink_strength is not None:
+        return True
     keys = (
         "input",
         "output",
@@ -443,6 +461,9 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "generate_stars",
         "unscreen_stars",
         "protect_hii_knots",
+        "halo_suppression",
+        "large_overlap",
+        "hot_pixel_rts_clean",
         "denoise",
         "detail",
         "chroma_denoise",
@@ -530,6 +551,9 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
 
     cur = pixels
     stars_saved: Optional[str] = None
+    from rc_astro_siril.processors import plan_field_stages, recompose_image
+    requested = sxt_p
+    stages, sxt_p = plan_field_stages(stages, requested)
     n_stages = len(stages)
 
     for idx, stage in enumerate(stages, start=1):
@@ -545,7 +569,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
             ctx = analyze_fits_context(cur, header_dict=hdr_dict)
         elif stage == "sxt":
             cur, stars_arr, _ = run_starx(cur, params=sxt_p, fits_ctx=ctx, progress_cb=_mk_prog(idx, "SXT"))
-            if sxt_p.generate_stars and stars_arr is not None:
+            if requested.generate_stars and stars_arr is not None:
                 if args.stars_output:
                     stars_saved = args.stars_output
                 else:
@@ -559,6 +583,8 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
                     history_note=f"RC Astro Narrowband Suite v{VERSION}: deconvolved star layer",
                 )
             ctx = analyze_fits_context(cur, header_dict=hdr_dict)
+        elif stage == "compose":
+            cur, _ = recompose_image(cur, stars_arr, requested)
         elif stage == "nxt":
             cur, _ = run_noisex(cur, params=nxt_p, fits_ctx=ctx, progress_cb=_mk_prog(idx, "NXT"))
             ctx = analyze_fits_context(cur, header_dict=hdr_dict)
@@ -569,7 +595,8 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
         args.output,
         out_arr,
         header=header,
-        history_note=f"RC Astro Narrowband Suite v{VERSION}: pipeline={'->'.join(stages)}",
+        history_note=(f"SC_Astra pipeline={'->'.join(stages)} "
+                      f"recompose={requested.recombine} shrink={sxt_p.shrink_strength}"),
     )
     dt = time.perf_counter() - t0
     print(f"[RC Narrowband Suite] Pipeline Complete -> {args.output} ({dt:.2f}s)")
@@ -608,6 +635,9 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
         s.LogColor.BLUE,
     )
 
+    from rc_astro_siril.processors import plan_field_stages, recompose_image
+    requested = sxt_p
+    stages, sxt_p = plan_field_stages(stages, requested)
     n_stages = len(stages)
     try:
         for idx, stage in enumerate(stages, start=1):
@@ -642,7 +672,7 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
                 with siril.image_lock():
                     siril.undo_save_state(UNDO_SXT_SUITE)
                     siril.set_image_pixeldata(cur)
-                if sxt_p.generate_stars and stars_arr is not None:
+                if requested.generate_stars and stars_arr is not None:
                     stars_fp, _ = mod_sxt.compute_siril_stars_filepath(
                         siril, image_filename=filename, custom_path=args.stars_output
                     )
@@ -652,9 +682,15 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
                         header_str=header_str,
                         stars_filepath=stars_fp,
                         unscreen_stars=sxt_p.unscreen_stars,
+                        recombined=requested.recombine,
                     )
                 ctx = analyze_fits_context(cur, keywords=keywords)
 
+            elif stage == "compose":
+                cur, _ = recompose_image(cur, stars_arr, requested)
+                with siril.image_lock():
+                    siril.undo_save_state("SC_Astra Recompose")
+                    siril.set_image_pixeldata(cur)
             elif stage == "nxt":
                 cur, _ = run_noisex(
                     cur, params=nxt_p, fits_ctx=ctx, progress_cb=_mk_prog(idx, "NXT")

@@ -4,6 +4,8 @@
 
 # ✦ SC_Astra — Open-Source Deep-Sky AI Suite for Siril 1.4
 
+**线性图工作流更新**　Siril 的 [StarX 和 NoiseX](docs/FieldNet.md) 可独立运行，支持 RGB 及单通道 Ha、SII、OIII。在流水线勾选 StarX 和 NoiseX，即可先去星，再对无星图降噪。预览后开启「最后缩星回叠」，拖动滑块比较效果。导出的星点层保留原始强度。下文的旧模型测试数据只适用于相应版本。
+
 <p align="center">
   <b>专为 Siril 1.4 与深空窄带 / 宽带 LRGB 摄影打造的全栈开源深度学习三件套（内置中英双语实时切换）</b><br/>
   空间可变 PSF 盲反卷积 (BlurX) • 传感器物理建模降噪 (NoiseX) • Gaia 监督无损去星 (StarX) • NebulaGlass AI Studio 工作台

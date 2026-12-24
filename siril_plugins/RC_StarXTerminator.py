@@ -290,6 +290,7 @@ def save_siril_star_layer(
     header_str: Optional[str],
     stars_filepath: str,
     unscreen_stars: bool = False,
+    recombined: bool = False,
 ) -> str:
     """
     Saves extracted star layer via `siril.save_image_file(stars_data, header=header_str, filename=...)`
@@ -344,7 +345,8 @@ def save_siril_star_layer(
             f"~((~$T)*(~{stem}))" if unscreen_stars else f"$T + {stem}"
         )
         siril.log(
-            f"[RC StarXTerminator] Siril PixelMath 无损回填星点公式: {pm_expr}",
+            ("[SC_Astra] 当前图已回叠。导出的星点层保持原强度，请勿重复相加。"
+             if recombined else f"[SC_Astra] Siril PixelMath 可在无星图上使用 {pm_expr}"),
             s.LogColor.BLUE,
         )
 
@@ -788,12 +790,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--tile-size", "--tile_size", dest="tile_size", type=int, default=None)
     p.add_argument("--use-gpu", "--use_gpu", dest="use_gpu", action="store_true", default=None)
     p.add_argument("--cpu", "--no-gpu", "--no_gpu", dest="use_gpu", action="store_false")
+    p.add_argument("--recombine", action="store_true", default=None, help="Output the recomposed image")
+    p.add_argument("--shrink-strength", type=float, default=None, help="0 = full stars, 1 = maximum reduction")
+
     return p
 
 
 def params_from_cli_args(args: argparse.Namespace) -> "StarXParams":
     _require_rc_backend()
-    params = StarXParams()
+    params = StarXParams(adaptive=True)
     if args.preset:
         matched = resolve_starx_preset(args.preset)
         if matched is None:
@@ -820,6 +825,11 @@ def params_from_cli_args(args: argparse.Namespace) -> "StarXParams":
         params.tile_size = max(128, int(args.tile_size))
     if args.use_gpu is not None:
         params.use_gpu = bool(args.use_gpu)
+    params.recombine = bool(args.recombine)
+    if args.shrink_strength is not None:
+        if not 0 <= args.shrink_strength <= 1:
+            raise ValueError("--shrink-strength must be in [0, 1]")
+        params.shrink_strength = args.shrink_strength
     return params
 
 
@@ -834,6 +844,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
         "large_overlap",
         "protect_hii_knots",
         "halo_suppression",
+        "recombine", "shrink_strength",
         "filter_override",
         "tile_size",
         "use_gpu",
@@ -869,7 +880,8 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
 
     out_starless = np.transpose(starless, (1, 2, 0)) if meta.get("transposed_hwc") else starless
     note = (
-        f"RC StarXTerminator NB v{VERSION}: starless (unscreen={params.unscreen_stars}, "
+        f"SC_Astra StarX recombine={params.recombine} shrink={params.shrink_strength} "
+        f"(unscreen={params.unscreen_stars}, "
         f"hii_protect={params.protect_hii_knots:.2f})"
     )
     save_fits_file(args.output, out_starless, header=header, history_note=note)
@@ -892,7 +904,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
         )
 
     dt = time.perf_counter() - t0
-    print(f"[RC StarXTerminator] Saved Starless -> {args.output} ({dt:.2f}s)")
+    print(f"[SC_Astra] Saved {'recombined' if params.recombine else 'starless'} -> {args.output} ({dt:.2f}s)")
     if stars_path_str:
         print(f"[RC StarXTerminator] Saved Stars    -> {stars_path_str}")
     return 0
@@ -951,11 +963,12 @@ def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
                 header_str=header_str,
                 stars_filepath=stars_filepath,
                 unscreen_stars=params.unscreen_stars,
+                recombined=params.recombine,
             )
 
         dt = time.perf_counter() - t0
         siril.log(
-            f"[RC StarXTerminator] 无星背景星云分离完成 ({dt:.2f}s)! 支持 Ctrl+Z 撤销。",
+            f"[SC_Astra] {'缩星回叠' if params.recombine else '星云分离'}完成 ({dt:.2f}s)，支持 Ctrl+Z 撤销。",
             s.LogColor.GREEN,
         )
         return 0
@@ -1178,6 +1191,14 @@ def get_qt_Exports() -> Dict[str, Any]:
                 "开启: S = (I - N)/(1 - N) (反滤色模式, 适合已做直方图/GHS拉伸图像, PixelMath: ~((~$T)*(~stars)))"
             )
             s_lay.addWidget(self.chk_unscreen)
+
+            self.chk_recombine = QCheckBox("预览和应用缩星回叠图")
+            self.row_shrink = FloatSliderRow("缩星强度", 0., 1., .65, step=.01)
+            self.row_shrink.setEnabled(False)
+            self.chk_recombine.toggled.connect(self.row_shrink.setEnabled)
+
+            s_lay.addWidget(self.chk_recombine)
+            s_lay.addWidget(self.row_shrink)
             root.addWidget(star_box)
 
             # 3. 6-Channel Wavelength Strategy, Giant Ghost-Halo Envelope & Anisotropic Filament Guard
@@ -1206,7 +1227,7 @@ def get_qt_Exports() -> Dict[str, Any]:
                 1.00,
                 0.85,
                 step=0.01,
-                tooltip="频域解耦剥离饱和亮星散射外晕与窄带偏心干涉反射光盘，100% 保留底层暗空颗粒与细微星云丝",
+                tooltip="按实测亮星径向轮廓减去平滑的外晕分量。反射星云附近建议适当调低。",
             )
             h_lay.addWidget(self.row_halo_suppression)
 
@@ -1239,6 +1260,9 @@ def get_qt_Exports() -> Dict[str, Any]:
 
             self.preset_combo.currentTextChanged.connect(self._on_preset_selected)
             self.chk_generate_stars.toggled.connect(self._sync_star_path_enabled)
+
+            self.chk_recombine.toggled.connect(lambda _: self.params_changed.emit())
+            self.row_shrink.value_changed.connect(lambda _: self.params_changed.emit())
             for sig in (
                 self.chk_generate_stars.toggled,
                 self.chk_unscreen.toggled,
@@ -1319,6 +1343,9 @@ def get_qt_Exports() -> Dict[str, Any]:
         def get_params(self) -> "StarXParams":
             _require_rc_backend()
             return StarXParams(
+                adaptive=True,
+                recombine=self.chk_recombine.isChecked(),
+                shrink_strength=self.row_shrink.value(),
                 generate_stars=self.chk_generate_stars.isChecked(),
                 unscreen_stars=self.chk_unscreen.isChecked(),
                 large_overlap=self.chk_large_overlap.isChecked(),
@@ -1333,7 +1360,8 @@ def get_qt_Exports() -> Dict[str, Any]:
             p = self.get_params()
             mode = "Unscreen" if p.unscreen_stars else "Linear I-N"
             save_tag = "Save Stars ON" if p.generate_stars else "No Star File"
-            return f"{mode} | {p.filter_override} | Halo {p.halo_suppression:.2f} | Guard {p.protect_hii_knots:.2f} | {save_tag}"
+            output = f"Recompose {p.shrink_strength:.0%}" if p.recombine else "Starless"
+            return f"{mode} | {p.filter_override} | Halo {p.halo_suppression:.2f} | {output} | {save_tag}"
 
     class StarXWorker(QThread):
         progress = pyqtSignal(str, float)

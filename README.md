@@ -4,6 +4,8 @@
 
 # ✦ SC_Astra — Open-Source Deep-Sky AI Suite for Siril 1.4
 
+**Linear processing update**　The [StarX and NoiseX panels](docs/FieldNet.md) work independently on RGB and mono Ha, SII and OIII. In the pipeline, select StarX and NoiseX to separate stars first and denoise the starless image. Preview once, enable recomposition and adjust the shrink slider. Exported stars retain their original strength. Earlier benchmarks apply only to the named models.
+
 <p align="center">
   <b>Full-Stack Open-Source Deep-Learning Astrophotography Suite for Siril 1.4 (Narrowband & Broadband LRGB)</b><br/>
   Spatially-Variant PSF Deconvolution (BlurX) • Sensor-Physics Denoising (NoiseX) • Gaia-Supervised Star Removal (StarX) • NebulaGlass AI Studio

@@ -26,6 +26,7 @@ from .processors import (
     run_blurx,
     run_noisex,
     run_starx,
+    recompose_image,
 )
 from .psf_estimator import (
     PSFField,
@@ -84,6 +85,7 @@ __all__ = [
     "run_blurx",
     "run_noisex",
     "run_starx",
+    "recompose_image",
 ]
 
 # Export PyTorch neural architectures when torch is available

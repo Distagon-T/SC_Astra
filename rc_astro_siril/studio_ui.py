@@ -51,12 +51,15 @@ from .processors import (
     BlurXParams,
     NoiseXParams,
     StarXParams,
+    plan_field_stages, recompose_image,
+    _restore_image_format,
     get_device_info,
     run_blurx,
     run_noisex,
     run_starx,
 )
 from .sensor_physics import FITSContext, analyze_fits_context
+from .field_joint import compose, measure_field
 
 # Cross-platform UI font stack: crisp on macOS Retina (PingFang SC / SF Pro) & Windows HiDPI (YaHei UI + Symbol/Emoji)
 FONT_STACK_UI = '"PingFang SC", "SF Pro Display", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", "Apple Color Emoji", sans-serif'
@@ -472,7 +475,7 @@ def build_nebula_glass_stylesheet(theme: str = "obsidian") -> str:
     """
 
 
-def _prepare_display_rgb_uint8(arr: np.ndarray, apply_stf: bool = True) -> np.ndarray:
+def _prepare_display_rgb_uint8(arr: np.ndarray, apply_stf: bool = True, levels=None) -> np.ndarray:
     """Convert `(H, W)` or `(C, H, W)` or `(H, W, C)` astronomical array into `(H, W, 3)` uint8 for display."""
     a = np.asarray(arr)
     if a.dtype == np.uint16:
@@ -482,8 +485,10 @@ def _prepare_display_rgb_uint8(arr: np.ndarray, apply_stf: bool = True) -> np.nd
     else:
         f = np.nan_to_num(a.astype(np.float32, copy=False), nan=0.0)
         pmax = float(np.max(f)) if f.size else 1.0
+        if levels is not None:
+            pmax = levels.setdefault("scale", max(65535., pmax) if pmax > 1.5 else 1.)
         if pmax > 1.5:
-            f = f / max(pmax, 1e-6)
+            f = f / pmax
         f = np.clip(f, 0.0, 1.0)
 
     if f.ndim == 2:
@@ -501,7 +506,19 @@ def _prepare_display_rgb_uint8(arr: np.ndarray, apply_stf: bool = True) -> np.nd
     if step > 1:
         chw = chw[:, ::step, ::step]
 
-    if apply_stf:
+    if apply_stf and levels is not None:
+        # Lock the preview stretch to the original ROI, even as the stars change.
+        if "stretch" not in levels:
+            sample = chw[:, ::3, ::3]
+            med = np.median(sample, axis=(1, 2), keepdims=True)
+            mad = np.median(abs(sample-med), axis=(1, 2), keepdims=True)
+            black = np.maximum(0., med-2.8*1.4826*mad)
+            levels["stretch"] = (black, np.maximum(1.e-7, (med-black)*3.8)) if med.mean() < .14 else None
+        if levels["stretch"] is not None:
+            black, mid = levels["stretch"]
+            signal = np.maximum(0., chw-black)
+            chw = signal/(signal+mid)
+    elif apply_stf:
         med = float(np.median(chw[:, ::4, ::4]))
         if med < 0.14:
             st, _ = mtf_stretch(chw, target_median=0.21)
@@ -747,11 +764,12 @@ def launch_nebula_glass_studio(
             self.update()
 
         def _rebuild_qimages(self) -> None:
+            levels = {} if self._raw_before is not None and self._raw_after is not None else None
             if self._raw_before is None:
                 self._u8_before = None
                 self._qimg_before = None
             else:
-                u8 = _prepare_display_rgb_uint8(self._raw_before, apply_stf=self._apply_stf)
+                u8 = _prepare_display_rgb_uint8(self._raw_before, apply_stf=self._apply_stf, levels=levels)
                 self._u8_before = u8
                 h, w, _ = u8.shape
                 self._qimg_before = QImage(u8.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
@@ -760,7 +778,7 @@ def launch_nebula_glass_studio(
                 self._u8_after = None
                 self._qimg_after = None
             else:
-                u8a = _prepare_display_rgb_uint8(self._raw_after, apply_stf=self._apply_stf)
+                u8a = _prepare_display_rgb_uint8(self._raw_after, apply_stf=self._apply_stf, levels=levels)
                 self._u8_after = u8a
                 h, w, _ = u8a.shape
                 self._qimg_after = QImage(u8a.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
@@ -1068,6 +1086,9 @@ def launch_nebula_glass_studio(
             is_roi: bool = False,
             stage_offset: int = 0,
             total_stages: int = 1,
+            field_reference: Optional[np.ndarray] = None,
+            saved_layer: Optional[np.ndarray] = None,
+            requested_star: Optional[StarXParams] = None,
             parent: Optional[QWidget] = None,
         ) -> None:
             super().__init__(parent)
@@ -1079,6 +1100,9 @@ def launch_nebula_glass_studio(
             self._nxt = nxt_params
             self._stars = siril_stars
             self._is_roi = is_roi
+            self._field_reference = field_reference
+            self._saved_layer = saved_layer
+            self._requested_star = requested_star or sxt_params
             self._offset = stage_offset
             self._total = max(1, total_stages)
             self._cancel = False
@@ -1093,8 +1117,9 @@ def launch_nebula_glass_studio(
             t0 = time.perf_counter()
             try:
                 cur = self._image
-                stars_out = None
+                stars_out = self._saved_layer
                 merged: Dict[str, Any] = {}
+                stats = measure_field(self._field_reference) if self._field_reference is not None else None
                 denom = len(self._stages) if self._is_roi else self._total
 
                 for i, st in enumerate(self._stages):
@@ -1122,21 +1147,31 @@ def launch_nebula_glass_studio(
                         if isinstance(info, dict):
                             merged.update(info)
                     elif st == "sxt":
-                        sp = replace(self._sxt, generate_stars=False) if self._is_roi else self._sxt
+                        defer = "compose" in self._stages
+                        sp = replace(self._sxt, generate_stars=defer) if self._is_roi else self._sxt
                         cur, stars_out, info = run_starx(
                             cur,
                             params=sp,
                             fits_ctx=self._ctx,
+                            cache_preview=self._is_roi and not defer,
+                            field_stats=stats,
                             progress_cb=_mk_cb("StarX", b_idx, denom),
                             cancel_cb=self._is_cancelled,
                         )
                         if isinstance(info, dict):
                             merged.update(info)
+                        stats = None  # NoiseX measures its own starless input
+                    elif st == "compose":
+                        cur, info = recompose_image(cur, stars_out, self._requested_star,
+                                                    cache_preview=self._is_roi)
+                        merged.update(info)
+                        stars_out = None
                     elif st == "nxt":
                         cur, info = run_noisex(
                             cur,
                             params=self._nxt,
                             fits_ctx=self._ctx,
+                            field_stats=stats,
                             progress_cb=_mk_cb("NoiseX", b_idx, denom),
                             cancel_cb=self._is_cancelled,
                         )
@@ -1214,6 +1249,13 @@ def launch_nebula_glass_studio(
             self.cached_siril_stars: Optional[list] = None
             self.preview_active: bool = False
             self._roi_preview_dirty: bool = False
+            self._star_preview = None
+            self._shrink_timer = QTimer(self)
+            self._shrink_timer.setSingleShot(True)
+            self._shrink_timer.timeout.connect(self._redraw_stars)
+            self._sync_preview_timer = QTimer(self)
+            self._sync_preview_timer.setSingleShot(True)
+            self._sync_preview_timer.timeout.connect(self._sync_star_preview)
             self._standalone_meta: dict = {}
             self._image_source: str = "none"  # "none" | "siril" | "siril_seq" | "local"
             self._siril_seq_frame: Optional[int] = None
@@ -1232,6 +1274,7 @@ def launch_nebula_glass_studio(
             self._batch_jobs: List[BatchJobItem] = []
             self._exec_kind: str = "roi"
             self._pipeline_queue: List[str] = []
+            self._pending_layer = None
             self._pipeline_total: int = 0
             self._pipeline_step_idx: int = 0
             self._pipeline_t0: float = 0.0
@@ -1715,6 +1758,7 @@ def launch_nebula_glass_studio(
             rlay.addLayout(hdr_row)
 
             self._sxt_ref_table_body = QWidget()
+            self._sxt_ref_table_body.hide()
             grid = QGridLayout(self._sxt_ref_table_body)
             grid.setContentsMargins(0, 2, 0, 0)
             grid.setHorizontalSpacing(6)
@@ -1801,12 +1845,13 @@ def launch_nebula_glass_studio(
             self.sxt_panel.preset_combo.currentTextChanged.connect(self.sxt_chips.sync_active_key)
             self.sxt_panel.auto_preset_btn.clicked.connect(lambda: self._auto_match_single(self.sxt_panel))
             self.sxt_panel.params_changed.connect(self._update_pipeline_cards)
+            self.sxt_panel.params_changed.connect(self._star_controls_changed)
             self.sxt_chips.sync_active_key(self.sxt_panel.preset_combo.currentText())
 
             sxt_ref_card = self._build_starx_reference_card()
             page = self._wrap_glass_page(
-                "★ StarXTerminator v5 — StarNetV2 全感受野 + 六通道去星与偏心鬼影剥离",
-                "512px 全感受野金字塔 + 8 层感知判别特征匹配：彻底扫净马头星云亮幕压缩星与 300px 偏心干涉鬼影盘，零黑圆坑且完整保留星系核与尘埃。",
+                "★ StarX · FieldNet 去星与缩星回叠",
+                "在线性 RGB、Ha、SII、OIII 图像上分离星点。预览后可切换无星图与回叠图。",
                 self.sxt_chips,
                 self.sxt_panel,
                 extra_card=sxt_ref_card,
@@ -1924,8 +1969,8 @@ def launch_nebula_glass_studio(
 
             nxt_ref_card = self._build_noisex_reference_card()
             page = self._wrap_glass_page(
-                "◆ NoiseXTerminator v4 — 窄带 & 宽带 LRGB / RGB 明度彩噪解耦降噪",
-                "内嵌 IMX492 量子效率与 2× Drizzle 噪声建模；宽带 RGB 自动在联动 MTF 的 Y/Cb/Cr 空间消除红绿蓝彩斑并 100% 保护明度锐度与恒星色彩。",
+                "◆ NoiseX · FieldNet 线性图降噪",
+                "逐通道估计背景与散粒噪声，按局部信号保留星核与星云纹理。彩噪参数仅用于彩色图。",
                 self.nxt_chips,
                 self.nxt_panel,
                 extra_card=nxt_ref_card,
@@ -2020,6 +2065,24 @@ def launch_nebula_glass_studio(
                 nl.addLayout(top_r)
                 nl.addWidget(sum_lbl)
                 lay.addWidget(nc)
+
+            panel = self.sxt_panel
+            self.pipe_recombine = QCheckBox()
+            self.pipe_recombine.setChecked(panel.chk_recombine.isChecked())
+            self.pipe_recombine.toggled.connect(panel.chk_recombine.setChecked)
+            panel.chk_recombine.toggled.connect(self.pipe_recombine.setChecked)
+            row = mod_sxt.get_qt_Exports()["FloatSliderRow"]
+            self.pipe_shrink = row("", 0., 1., panel.row_shrink.value(), step=.01)
+            self.pipe_shrink.setEnabled(self.pipe_recombine.isChecked())
+            self.pipe_recombine.toggled.connect(self.pipe_shrink.setEnabled)
+            self.pipe_recombine.setEnabled(self.chk_pipe_sxt.isChecked())
+            self.chk_pipe_sxt.toggled.connect(self.pipe_recombine.setEnabled)
+            self.chk_pipe_sxt.toggled.connect(lambda on: self.pipe_shrink.setEnabled(
+                on and self.pipe_recombine.isChecked()))
+            panel.row_shrink.value_changed.connect(self.pipe_shrink.set_value)
+            self.pipe_shrink.value_changed.connect(panel.row_shrink.spin.setValue)
+            lay.addWidget(self.pipe_recombine)
+            lay.addWidget(self.pipe_shrink)
 
             self.wf_combo.currentTextChanged.connect(self._on_workflow_preset_changed)
             self.wf_auto_btn.clicked.connect(self._apply_recommended_workflow)
@@ -2433,25 +2496,25 @@ def launch_nebula_glass_studio(
                 (
                     tr(
                         lg,
-                        "★ StarXTerminator v5 — StarNetV2 全感受野 + 六通道去星与偏心鬼影剥离",
-                        "★ StarXTerminator v5 — Full-Context 6-Channel Star & Ghost-Halo Removal",
+                        "★ StarX · FieldNet 去星与缩星回叠",
+                        "★ StarX · FieldNet separation and recomposition",
                     ),
                     tr(
                         lg,
-                        "512px 全感受野金字塔 + 8 层感知判别特征匹配：彻底扫净亮星云脊压缩星与 300px 偏心干涉鬼影盘，零黑圆坑且完整保留星系核与尘埃。",
-                        "512px pyramid context + 8-scale perceptual feature matching: erases bright-shelf stars & 300px eccentric filter ghost disks with zero craters.",
+                        "在线性 RGB、Ha、SII、OIII 图像上分离星点。运行预览后，勾选回叠并拖动缩星强度即可查看变化。",
+                        "Separate stars in linear RGB, Ha, SII and OIII. Run preview once, then enable recomposition and drag the shrink slider.",
                     ),
                 ),
                 (
                     tr(
                         lg,
-                        "◆ NoiseXTerminator v4 — 窄带 & 宽带 LRGB / RGB 明度彩噪解耦降噪",
-                        "◆ NoiseXTerminator v4 — Narrowband & Broadband RGB Luma-Chroma Denoiser",
+                        "◆ NoiseX · FieldNet 线性图降噪",
+                        "◆ NoiseX · FieldNet linear denoising",
                     ),
                     tr(
                         lg,
-                        "内嵌 IMX492 量子效率与 2× Drizzle 噪声建模；宽带 RGB 自动在联动 MTF 的 Y/Cb/Cr 空间消除红绿蓝彩斑并 100% 保护明度锐度与恒星色彩。",
-                        "Models IMX492 QE, RTS & 2× Drizzle noise; decouples 3-ch RGB in linked-MTF Y/Cb/Cr space to erase color blotches with 100% luminance & star-color fidelity.",
+                        "逐通道估计背景与散粒噪声，按局部信号保留星核与星云纹理。彩噪参数仅用于彩色图。",
+                        "Estimates sky and shot noise per channel and protects stellar cores and nebula detail. Chroma applies to color images only.",
                     ),
                 ),
             ]
@@ -2564,7 +2627,7 @@ def launch_nebula_glass_studio(
             sxt_gbs = self.sxt_panel.findChildren(QGroupBox)
             if len(sxt_gbs) >= 4:
                 sxt_gbs[0].setTitle(tr(lg, "✦ 六通道无损去星预设", "✦ 6-Channel Star Removal Presets"))
-                sxt_gbs[1].setTitle(tr(lg, "✦ 星点层无损导出与通量分解方程", "✦ Star Layer Export & Flux Conservation"))
+                sxt_gbs[1].setTitle(tr(lg, "✦ 星点层与缩星回叠", "✦ Star Layer & Recomposition"))
                 sxt_gbs[2].setTitle(tr(lg, "✦ 波长策略、偏心鬼影消除与细丝保护", "✦ Channel Band, Ghost-Halo Clean & Filament Guard"))
                 sxt_gbs[3].setTitle(tr(lg, "✦ 分块无缝融合与硬件加速", "✦ Seamless Hann Tiling & Hardware Engine"))
                 sp_lbls = sxt_gbs[0].findChildren(QLabel)
@@ -2596,13 +2659,15 @@ def launch_nebula_glass_studio(
                     "Unscreen Stars (Stretched Images Only — Keep OFF for Linear Flux I - N)",
                 )
             )
-            self.sxt_panel.chk_large_overlap.setText(
-                tr(
-                    lg,
-                    "512px 全感受野大重叠 + 偏心干涉鬼影盘包络消除 (零黑圆坑无接缝)",
-                    "512px Full-Context Overlap + Eccentric Filter Ghost-Halo Envelope Clean",
-                )
-            )
+            self.pipe_recombine.setText(tr(lg, "最后缩星回叠（需启用去星）", "Add reduced stars last (requires StarX)"))
+            self.pipe_shrink.label.setText(tr(lg, "缩星强度", "Star reduction"))
+            self.sxt_panel.chk_recombine.setText(tr(lg, "预览和应用缩星回叠图（导出保留完整星点）",
+                                                    "Preview and apply recomposition (export full stars)"))
+            self.sxt_panel.row_shrink.label.setText(tr(lg, "缩星强度  0 原星 · 1 最强", "Shrink  0 full · 1 strongest"))
+            self.sxt_panel.row_shrink.setToolTip(tr(lg, "首次预览后拖动可直接更新。关闭回叠可查看无星图。",
+                                                     "Drag after preview for live updates. Uncheck to see starless."))
+            self.sxt_panel.chk_large_overlap.setText(tr(lg, "大重叠与双方向推理（线性图）",
+                                                       "Large overlap and two orientations (linear data)"))
             if hasattr(self.sxt_panel, "row_halo_suppression"):
                 self.sxt_panel.row_halo_suppression.label.setText(
                     tr(lg, "大光晕与干涉鬼影消除 (Halo Clean):", "Halo & Filter-Ghost Clean:")
@@ -2680,8 +2745,8 @@ def launch_nebula_glass_studio(
             self.lbl_wf_desc.setText(
                 tr(
                     lg,
-                    "按最佳天体物理顺序自动串联：先反卷积修圆星点 → 无损剥离并导出独立星点层 → 纯星云深度净底降噪。",
-                    "Executes stages in optimal astrophysical order: PSF Deconvolution → Flux-Conserving Star Separation → Starless Nebula Physics Denoising.",
+                    "先去星，再对无星图降噪。勾选回叠后，最后加入缩小的星点。",
+                    "StarX separates the stars. NoiseX processes the starless image. Optionally add reduced stars last.",
                 )
             )
             self.wf_auto_btn.setText(tr(lg, "★ 智能匹配滤镜", "★ Auto-Match"))
@@ -2695,15 +2760,15 @@ def launch_nebula_glass_studio(
             self.chk_pipe_sxt.setText(
                 tr(
                     lg,
-                    "② StarXTerminator — 无损剥离针尖星点并保存 stars_<文件名>.fit",
-                    "② StarXTerminator — Flux-Conserving Star Removal & Save Star Layer",
+                    "② StarX · 分离星点并按设置回叠",
+                    "② StarX · Separate and optionally recompose stars",
                 )
             )
             self.chk_pipe_nxt.setText(
                 tr(
                     lg,
-                    "③ NoiseXTerminator — 对纯净无星深空星云执行深度物理降噪",
-                    "③ NoiseXTerminator — Sensor-Physics Deep Nebula Denoising",
+                    "③ NoiseX · 自适应降噪",
+                    "③ NoiseX · Adaptive denoising",
                 )
             )
             for eb in self._pipe_edit_btns:
@@ -2799,8 +2864,12 @@ def launch_nebula_glass_studio(
                 self.btn_preview.setText(tr(lg, "✦ 预览 BlurX 拉帘对比", "✦ Preview BlurX ROI"))
                 self.btn_apply.setText(tr(lg, "▶ 应用 BlurX 到全图", "▶ Apply BlurX to Image"))
             elif idx == 1:
-                self.btn_preview.setText(tr(lg, "★ 预览 StarX 去星对比", "★ Preview StarX ROI"))
-                self.btn_apply.setText(tr(lg, "▶ 应用 StarX 到全图", "▶ Apply StarX to Image"))
+                if self.sxt_panel.chk_recombine.isChecked():
+                    self.btn_preview.setText(tr(lg, "★ 预览缩星回叠", "★ Preview Recomposition"))
+                    self.btn_apply.setText(tr(lg, "▶ 应用缩星回叠到全图", "▶ Apply Recomposition"))
+                else:
+                    self.btn_preview.setText(tr(lg, "★ 预览 StarX 去星对比", "★ Preview StarX ROI"))
+                    self.btn_apply.setText(tr(lg, "▶ 应用 StarX 到全图", "▶ Apply StarX to Image"))
             elif idx == 2:
                 self.btn_preview.setText(tr(lg, "◆ 预览 NoiseX 降噪对比", "◆ Preview NoiseX ROI"))
                 self.btn_apply.setText(tr(lg, "▶ 应用 NoiseX 到全图", "▶ Apply NoiseX to Image"))
@@ -3141,6 +3210,7 @@ def launch_nebula_glass_studio(
                 if silent_if_empty and self.orig_pixels is not None:
                     return False
                 self.orig_pixels = None
+                self._clear_star_preview()
                 self.viewport_pixels = None
                 self.fits_ctx = None
                 self._image_source = "none"
@@ -3167,6 +3237,7 @@ def launch_nebula_glass_studio(
             self.filename = fname
             self._image_source = loaded_mode
             self._siril_seq_frame = seq_frame_idx
+            self._clear_star_preview()
             self.orig_pixels = _normalize_siril_array(pixels).copy()
             self.viewport_pixels = self.orig_pixels.copy()
             self.preview_active = False
@@ -3399,6 +3470,7 @@ def launch_nebula_glass_studio(
             self._standalone_meta = meta
             self._image_source = "local"
             self._siril_seq_frame = None
+            self._clear_star_preview()
             self.orig_pixels = _normalize_siril_array(pixels).copy()
             self.viewport_pixels = self.orig_pixels.copy()
             self.preview_active = False
@@ -3471,6 +3543,53 @@ def launch_nebula_glass_studio(
                 out.append("nxt")
             return out
 
+        def _preview_key(self):
+            stages = self._active_stages()
+            sp = replace(self.sxt_panel.get_params(), recombine=False, shrink_strength=0, generate_stars=False)
+            return (stages, sp, self.nxt_panel.get_params() if "nxt" in stages else None,
+                    self.bxt_panel.get_params() if "bxt" in stages else None)
+
+        def _star_controls_changed(self):
+            if self.stack.currentIndex() == 1:
+                self._switch_tab(1)
+            if self._star_preview is not None and self.preview_active:
+                self._shrink_timer.start(45)
+
+        def _redraw_stars(self):
+            if not self._star_preview or not self._roi_preview_dirty or not self.btn_apply.isEnabled():
+                return
+            key, sky, stars, factor, fmt = self._star_preview
+            if key != self._preview_key():
+                self.progress_bar.setFormat(tr(self._lang, "处理参数已改变，请重新预览。",
+                                                 "Processing settings changed. Run preview again."))
+                return
+            sp = self.sxt_panel.get_params()
+            result = compose(sky, stars, factor, sp.shrink_strength, sp.unscreen_stars) if sp.recombine else sky
+            trimmed = _restore_image_format(result, *fmt)
+            x, y, w, h = self._roi_paste_box
+            self.viewport_pixels[..., y:y+h, x:x+w] = trimmed
+            title = (tr(self._lang, "缩星回叠", "Recompose")+f" {sp.shrink_strength:.0%}"
+                     if sp.recombine else tr(self._lang, "无星图", "Starless"))
+            self.viewport.set_images(self.orig_pixels[..., y:y+h, x:x+w], trimmed, stage_caption=title)
+            self.progress_bar.setFormat(title + f"  •  {w} × {h}")
+            self._sync_preview_timer.start(300)
+
+        def _sync_star_preview(self):
+            if (self._star_preview and self._roi_preview_dirty and self.btn_apply.isEnabled()
+                    and self.siril is not None and self._image_source == "siril"
+                    and self._siril_has_single_image()
+                    and self._probe_siril_signature(include_seq_frame=False) == self._siril_sync_sig):
+                try:
+                    with self.siril.image_lock():
+                        self.siril.set_image_pixeldata(_normalize_siril_array(self.viewport_pixels))
+                except Exception as exc:
+                    self.progress_bar.setFormat(str(exc))
+
+        def _clear_star_preview(self):
+            self._star_preview = None
+            self._shrink_timer.stop()
+            self._sync_preview_timer.stop()
+
         def _set_busy(self, busy: bool) -> None:
             self.btn_preview.setEnabled(not busy)
             self.btn_apply.setEnabled(not busy)
@@ -3528,8 +3647,14 @@ def launch_nebula_glass_studio(
                 w, h = min(512, iw), min(512, ih)
                 x0, y0 = (iw - w) // 2, (ih - h) // 2
 
-            pad = 80 if "sxt" in stages else 64
-            padded_crop, trim_box = mod_bxt.extract_padded_roi(self.orig_pixels, x0, y0, w, h, pad=pad)
+            self._clear_star_preview()
+            pad = 608 if "sxt" in stages else (144 if "nxt" in stages else 64)
+            # Align network pooling and sampling with the full image origin.
+            ox, oy = (x0 % 16, y0 % 16) if "bxt" not in stages else (0, 0)
+            padded_crop, trim_box = mod_bxt.extract_padded_roi(
+                self.orig_pixels, x0-ox, y0-oy, w+ox, h+oy, pad=pad)
+            ix, iy, ex, ey = trim_box
+            trim_box = (ix+ox, iy+oy, ex, ey)
 
             self._exec_kind = "roi"
             self._roi_paste_box = (x0, y0, w, h)
@@ -3545,12 +3670,17 @@ def launch_nebula_glass_studio(
                 )
             )
 
+            requested = self.sxt_panel.get_params()
+            plan, star = plan_field_stages(stages, requested, preview=True)
+            self._requested_preview_key = self._preview_key()
             self._worker = StudioPipelineWorker(
-                stages=stages,
+                stages=plan,
                 image=padded_crop,
                 fits_ctx=self.fits_ctx,
                 bxt_params=self.bxt_panel.get_params(),
-                sxt_params=self.sxt_panel.get_params(),
+                sxt_params=star,
+                requested_star=requested,
+                field_reference=self.orig_pixels if "bxt" not in plan else None,
                 nxt_params=self.nxt_panel.get_params(),
                 is_roi=True,
                 parent=self,
@@ -3562,6 +3692,7 @@ def launch_nebula_glass_studio(
             self._worker.start()
 
         def _restore_original_preview(self, silent: bool = False) -> None:
+            self._clear_star_preview()
             if self.orig_pixels is None:
                 return
             if (
@@ -3569,6 +3700,7 @@ def launch_nebula_glass_studio(
                 and self._image_source == "siril"
                 and self._roi_preview_dirty
                 and self._siril_has_single_image()
+                and self._probe_siril_signature(include_seq_frame=False) == self._siril_sync_sig
             ):
                 try:
                     with self.siril.image_lock():
@@ -3622,11 +3754,18 @@ def launch_nebula_glass_studio(
 
             if self._roi_preview_dirty and self.siril is not None:
                 self._restore_original_preview(silent=True)
+                if self._image_source == "siril" and self._check_siril_auto_sync():
+                    self.progress_bar.setFormat(tr(self._lang, "图像已切换，请在新图上预览。",
+                                                   "Image changed. Preview the new image first."))
+                    return
 
             self._exec_kind = "pipeline_step"
-            self._pipeline_queue = list(stages)
+            self._clear_star_preview()
+            self._pending_layer = None
+            self._requested_star = self.sxt_panel.get_params()
+            self._pipeline_queue, self._pipeline_star = plan_field_stages(stages, self._requested_star)
             self._pipeline_stages_run = []
-            self._pipeline_total = len(stages)
+            self._pipeline_total = len(self._pipeline_queue)
             self._pipeline_step_idx = 0
             self._pipeline_t0 = time.perf_counter()
             self._last_commit_mode = "none"
@@ -3751,7 +3890,9 @@ def launch_nebula_glass_studio(
                 image=self.orig_pixels.copy(),
                 fits_ctx=self.fits_ctx,
                 bxt_params=bxt_p,
-                sxt_params=self.sxt_panel.get_params(),
+                sxt_params=self._pipeline_star,
+                requested_star=self._requested_star,
+                saved_layer=self._pending_layer if st == "compose" else None,
                 nxt_params=self.nxt_panel.get_params(),
                 siril_stars=stars,
                 is_roi=False,
@@ -3808,8 +3949,15 @@ def launch_nebula_glass_studio(
                     ),
                 )
                 return
+            star = self.sxt_panel.get_params()
             for r_i, jb in enumerate(self._batch_jobs):
                 jb.stages = tuple(stages)
+                # Apply current output controls without resetting per-file filter overrides.
+                jb.sxt_params = replace(jb.sxt_params, recombine=star.recombine,
+                                        shrink_strength=star.shrink_strength,
+                                        generate_stars=star.generate_stars)
+                jb.stars_output_path = (jb.output_path.parent / f"stars_{jb.input_path.name}"
+                                        if "sxt" in stages and star.generate_stars else None)
                 it = self.batch_table.item(r_i, 3)
                 if it is not None:
                     it.setText(tr(self._lang, "排队中", "Queued"))
@@ -3884,6 +4032,7 @@ def launch_nebula_glass_studio(
                         pass
 
         def _on_worker_cancelled(self) -> None:
+            self._pending_layer = None
             self._pipeline_queue.clear()
             self._set_busy(False)
             self.progress_bar.setValue(0)
@@ -3895,6 +4044,7 @@ def launch_nebula_glass_studio(
                     pass
 
         def _on_worker_failed(self, err_msg: str, tb_str: str) -> None:
+            self._pending_layer = None
             self._pipeline_queue.clear()
             self._set_busy(False)
             self.progress_bar.setValue(0)
@@ -3920,9 +4070,19 @@ def launch_nebula_glass_studio(
                     self._set_busy(False)
                     if self.orig_pixels is None or self._roi_paste_box is None or self._roi_trim_box is None:
                         return
+                    if (self.siril is not None and self._image_source == "siril"
+                            and self._probe_siril_signature(include_seq_frame=False) != self._siril_sync_sig):
+                        self._reload_from_siril(initial=False, silent_if_empty=True)
+                        return
                     x0, y0, w, h = self._roi_paste_box
                     ix0, iy0, ix1, iy1 = self._roi_trim_box
                     trimmed = np.ascontiguousarray(res_np[..., iy0:iy1, ix0:ix1])
+                    if "preview_layers" in _info:
+                        sky, stars, factor, fmt = _info.pop("preview_layers")
+                        self._star_preview = (self._requested_preview_key,
+                                              sky[:, iy0:iy1, ix0:ix1].copy(),
+                                              stars[:, iy0:iy1, ix0:ix1].copy(),
+                                              factor[iy0:iy1, ix0:ix1].copy(), fmt)
                     preview_buf = self.orig_pixels.copy()
                     preview_buf[..., y0 : y0 + h, x0 : x0 + w] = trimmed
 
@@ -3946,6 +4106,8 @@ def launch_nebula_glass_studio(
                     # Show zoomed ROI directly in the interactive Before/After split-screen canvas!
                     orig_roi = np.ascontiguousarray(self.orig_pixels[..., y0 : y0 + h, x0 : x0 + w])
                     stages_tag = "+".join(st.upper() for st in self._active_stages())
+                    if _info.get("recombine"):
+                        stages_tag += tr(self._lang, " 回叠", " Recompose") + f" {_info['shrink_strength']:.0%}"
                     self.viewport.set_images(orig_roi, trimmed, stage_caption=f"{stages_tag} {w}×{h}")
                     self._refresh_hud_labels()
                     self.progress_bar.setValue(100)
@@ -3961,7 +4123,12 @@ def launch_nebula_glass_studio(
                 # Full-frame pipeline step commit (live Siril in-place OR crash-free disk save + Siril load)
                 st = self._current_stage
                 self._pipeline_stages_run.append(st)
+                if st == "sxt" and "compose" in self._pipeline_queue:
+                    self._pending_layer = stars_arr
+                elif st == "compose":
+                    self._pending_layer = None
                 undo_map = {
+                    "compose": "SC_Astra Recompose",
                     "bxt": mod_suite.UNDO_BXT_SUITE,
                     "sxt": mod_suite.UNDO_SXT_SUITE,
                     "nxt": mod_suite.UNDO_NXT_SUITE,
@@ -4006,9 +4173,10 @@ def launch_nebula_glass_studio(
                             header_str=self.header_str,
                             stars_filepath=stars_fp,
                             unscreen_stars=self.sxt_panel.get_params().unscreen_stars,
+                            recombined=self._requested_star.recombine,
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        QMessageBox.warning(self, tr(self._lang, "星点层保存失败", "Star layer export failed"), str(exc))
 
                 self.orig_pixels = res_np.copy()
                 self.viewport_pixels = res_np.copy()
@@ -4029,15 +4197,21 @@ def launch_nebula_glass_studio(
                     # Final stage finished outside live single-image Siril buffer:
                     # Persist processed FITS safely to disk & load into Siril canvas if Siril is available!
                     stage_suffix_map = {"bxt": "blurx", "sxt": "starless", "nxt": "noisex"}
-                    if len(self._pipeline_stages_run) == 1:
+                    if st == "compose" or (st == "sxt" and self._pipeline_star.recombine):
+                        s_tag = "recombined"
+                    elif len(self._pipeline_stages_run) == 1:
                         s_tag = stage_suffix_map.get(self._pipeline_stages_run[0], "sc_astra")
                     else:
                         s_tag = "sc_astra"
                     out_fp = self._resolve_default_save_path(s_tag)
+                    history = f"SC_Astra ({'+'.join(x.upper() for x in self._pipeline_stages_run)})"
+                    if "sxt" in self._pipeline_stages_run:
+                        history += (f" recompose={self._requested_star.recombine}"
+                                    f" shrink={self._pipeline_star.shrink_strength}")
                     saved_fp = self._save_fits_to_path(
                         out_fp,
                         res_np,
-                        history_note=f"SC_Astra v4 ({'+'.join(x.upper() for x in self._pipeline_stages_run)})",
+                        history_note=history,
                     )
                     self._last_saved_path = str(saved_fp)
                     loaded_back = False
@@ -4119,6 +4293,7 @@ def launch_nebula_glass_studio(
                 QTimer.singleShot(80, lambda: self._check_siril_auto_sync(deep_check=True))
 
         def closeEvent(self, event: Any) -> None:  # noqa: N802
+            self._clear_star_preview()
             if hasattr(self, "_sync_timer") and self._sync_timer is not None:
                 self._sync_timer.stop()
             self._pipeline_queue.clear()
@@ -4244,15 +4419,19 @@ def launch_nebula_glass_studio(
                 active = win._active_stages() or ["bxt"]
                 aft = crop.copy()
                 t_s = time.perf_counter()
-                for st_name in active:
+                requested = win.sxt_panel.get_params()
+                plan, sp = plan_field_stages(active, requested)
+                for st_name in plan:
                     if st_name == "bxt":
                         aft, _ = run_blurx(aft, win.bxt_panel.get_params(), fits_ctx=win.fits_ctx)
                     elif st_name == "sxt":
-                        aft, _, _ = run_starx(
+                        aft, layer, _ = run_starx(
                             aft,
-                            replace(win.sxt_panel.get_params(), generate_stars=False),
+                            replace(sp, generate_stars="compose" in plan),
                             fits_ctx=win.fits_ctx,
                         )
+                    elif st_name == "compose":
+                        aft, _ = recompose_image(aft, layer, requested)
                     elif st_name == "nxt":
                         aft, _ = run_noisex(aft, win.nxt_panel.get_params(), fits_ctx=win.fits_ctx)
                 dt_s = time.perf_counter() - t_s
