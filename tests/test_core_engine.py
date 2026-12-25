@@ -481,12 +481,12 @@ class TestNeuralArchitecturesAndProcessors(unittest.TestCase):
         # Stage temporary neural weights inside E:\myAstraAddon\.tmp\unit_test_models
         temp_models = TMP_ROOT / "unit_test_models"
         temp_models.mkdir(parents=True, exist_ok=True)
-        old_env = os.environ.get("RC_ASTRO_MODELS_DIR")
+        old_env = os.environ.get("SC_ASTRO_MODELS_DIR")
         try:
             # 1. Test analytical fallback when directory is empty
             for f in temp_models.glob("*"):
                 f.unlink()
-            os.environ["RC_ASTRO_MODELS_DIR"] = str(temp_models)
+            os.environ["SC_ASTRO_MODELS_DIR"] = str(temp_models)
             clear_model_cache()
 
             out_fb, info_fb = run_noisex(
@@ -557,9 +557,9 @@ class TestNeuralArchitecturesAndProcessors(unittest.TestCase):
         finally:
             clear_model_cache()
             if old_env is None:
-                os.environ.pop("RC_ASTRO_MODELS_DIR", None)
+                os.environ.pop("SC_ASTRO_MODELS_DIR", None)
             else:
-                os.environ["RC_ASTRO_MODELS_DIR"] = old_env
+                os.environ["SC_ASTRO_MODELS_DIR"] = old_env
             shutil.rmtree(temp_models, ignore_errors=True)
 
 

@@ -17,7 +17,7 @@ Strict disk & integrity rules:
   - Parallel downloads via ThreadPoolExecutor(max_workers=8), timeout=20, NEVER solves CAPTCHAs.
   - Replaces isolated NaNs/border masks cleanly into NaN-free 384x384 float32 FITS.
   - Target-grouped leak-free split (~75% train, ~25% test) with verified zero sky overlap.
-  - Exclusive output directory: E:\myAstraAddon\datasets\rc_scale\nasa_space_expanded\
+  - Exclusive output directory: E:\myAstraAddon\datasets\wide_scale\nasa_space_expanded\
 """
 
 from __future__ import annotations
@@ -53,14 +53,14 @@ import requests
 from astropy.io import fits
 from scipy import ndimage
 
-OUT_DIR = ROOT_DIR / "datasets" / "rc_scale" / "nasa_space_expanded"
+OUT_DIR = ROOT_DIR / "datasets" / "wide_scale" / "nasa_space_expanded"
 MANIFEST_PATH = OUT_DIR / "manifest_nasa_expanded.json"
 
 HIPS2FITS_URL = "https://alasky.cds.unistra.fr/hips-image-services/hips2fits"
 IMAGE_SIZE = 384
 HTTP_TIMEOUT = 20
 MAX_WORKERS = 8
-USER_AGENT = "RC-Astro-Siril-Expanded-Official-NASA-Space-FITS/1.0 (Astropy; Scientific Research)"
+USER_AGENT = "SC-Astro-Siril-Expanded-Official-NASA-Space-FITS/1.0 (Astropy; Scientific Research)"
 
 # ============================================================================
 # Strictly Held-Out Sky Target Groups (~25% of dataset, >3.8 deg from all train!)

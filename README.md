@@ -36,7 +36,7 @@
 1. [SC Astro Studio Live UI Gallery](#1-sc-astro-studio-live-ui-gallery)
 2. [How SC Astro Was Engineered (Architecture, Neural Design & Sensor Physics)](#2-how-sc-astro-was-engineered-architecture-neural-design--sensor-physics)
 3. [How the Models Were Trained (4-Stage 1,865-FITS Corpus, Losses & 6 Anti-Overfitting Safeguards)](#3-how-the-models-were-trained-4-stage-1865-fits-corpus-losses--6-anti-overfitting-safeguards)
-4. [Quantitative Benchmarks & Visual Comparisons (vs Siril 1.4.6 / NASA / Gaia / RC Astro)](#4-quantitative-benchmarks--visual-comparisons-vs-siril-146--nasa--gaia--rc-astro)
+4. [Quantitative Benchmarks & Visual Comparisons (vs Siril 1.4.6 / NASA / Gaia / Paired Holdout)](#4-quantitative-benchmarks--visual-comparisons-vs-siril-146--nasa--gaia--paired-holdout)
 5. [Installation & Usage Guide (Windows CUDA & macOS Apple Silicon M1–M4)](#5-installation--usage-guide-windows-cuda--macos-apple-silicon-m1m4)
 6. [Fine-Tuning & Reproducing Training on Your Own FITS Stacks](#6-fine-tuning--reproducing-training-on-your-own-fits-stacks)
 
@@ -141,8 +141,8 @@ All v4 production weights were trained end-to-end on a local **NVIDIA GeForce RT
 | :---: | :--- | :---: | :---: | :--- |
 | **v1 Baseline** | High-SNR narrowband emission nebula masters + ASI294MM synthetic stacks | 40+ | ~60,000 | End-to-end 3-tool pipeline & `< 1e-6` invertible MTF linear inference |
 | **v2 NASA + Gaia** | **67 Northern & Southern Nebulae** + Official **NASA HST/JWST** (`92` FITS) + **ESA Gaia DR3** astrometric cross-validation (`64` fields) | 220+ | ~150,000 | Space-telescope diffraction-limited priors; **`89.03%`** Gaia DR3 star recall |
-| **v3 RC-Scale** | **180 Sharpless Narrowband Nebulae**, **160 Galaxies & Clusters**, **140 Globular Clusters / Dark & Reflection Nebulae** + expanded NASA space masters (**815 unique deep-sky objects**) | 1,161 | 301,200 | Commercial-scale object diversity; **`94.74%`** compact galaxy core flux retention during star removal |
-| **v4 Amateur + RC Paired** | **`280` community monochrome cooled-CMOS `.fits`** (MOANA/CDK14/Zenodo across 51 targets: 128 master stacks + 76 real `1-sub vs 3-sub` `Noise2Noise` narrowband pairs) + **`212` pairs (`424` `.fits`) of sub-pixel registered & photometrically calibrated genuine RC Astro Before/After FITS** (30 targets) | **1,865** | **400,400+** | 6-fold anti-overfitting distillation + `WiSE-FT` Pareto ensemble; major gains on **30 unseen held-out RC Astro full frames** with generalization gap $\le +0.15\text{ dB}$ |
+| **v3 Wide-Scale** | **180 Sharpless Narrowband Nebulae**, **160 Galaxies & Clusters**, **140 Globular Clusters / Dark & Reflection Nebulae** + expanded NASA space masters (**815 unique deep-sky objects**) | 1,161 | 301,200 | Wide-scale object diversity; **`94.74%`** compact galaxy core flux retention during star removal |
+| **v4 Amateur + Reference Paired** | **`280` community monochrome cooled-CMOS `.fits`** (MOANA/CDK14/Zenodo across 51 targets: 128 master stacks + 76 real `1-sub vs 3-sub` `Noise2Noise` narrowband pairs) + **`212` pairs (`424` `.fits`) of sub-pixel registered & photometrically calibrated Before/After deep-sky reference FITS** (30 targets) | **1,865** | **400,400+** | 6-fold anti-overfitting distillation + `WiSE-FT` Pareto ensemble; major gains on **30 unseen held-out reference full frames** with generalization gap $\le +0.15\text{ dB}$ |
 
 ### 3.2 Real-Time GPU Physical Forward Degradation (`training/forward_degradation.py`)
 
@@ -165,14 +165,14 @@ All models replace blurry pure-MSE training with **Charbonnier, Multi-Scale Spat
 
 ### 3.4 Six Anti-Overfitting Safeguards & `WiSE-FT` Ensemble (`training/train_v4_regularized.py`)
 
-1. **Target-Level Disjoint Splits (`0.0%` Spatial or Object Leakage)**: `train / val / test` splits are partitioned strictly by astronomical target ID. Each `Batch=16` mixes **11/16 physics + community masters + 3/16 genuine RC Astro pairs** (plus **2/16 real `Noise2Noise` sub-exposure pairs** for `NoiseX`).
+1. **Target-Level Disjoint Splits (`0.0%` Spatial or Object Leakage)**: `train / val / test` splits are partitioned strictly by astronomical target ID. Each `Batch=16` mixes **11/16 physics + community masters + 3/16 verified reference pairs** (plus **2/16 real `Noise2Noise` sub-exposure pairs** for `NoiseX`).
 2. **Linearly-Scaled Stochastic Depth (`DropPath`, `max_rate = 0.07`)**: Zero extra parameters and zero runtime/ONNX overhead.
 3. **Exact $D_4$ Dihedral Lie-Group 8× Equivariant PSF Augmentation + Monotonic Gamma Jitter**: Flips and transposes simultaneously transform `BlurXNet`'s elliptical PSF orientation channels ($\sin 2\theta \mapsto -\sin 2\theta$ under X/Y reflection; $\cos 2\theta \mapsto -\cos 2\theta$ under transpose), combined with `256 -> 160 px` sub-crops and joint $\gamma \in [0.92, 1.09]$ exposure jitter.
 4. **Decoupled `AdamW` (`wd = 1.5e-4`) + `L2-SP` Prior Anchoring** ($\lambda_{\text{SP}}\|\theta - \theta_{\text{v3}}\|_2^2$, $\lambda_{\text{SP}} = 0.015$) + `EMA (0.996)` to prevent catastrophic forgetting of v3 space-telescope priors.
-5. **Dual-Domain Validation Monitoring**: Tracks `Train_Probe`, `Val_Physics_Amateur`, and `Val_Real_RC_Astro` jointly at every validation checkpoint.
+5. **Dual-Domain Validation Monitoring**: Tracks `Train_Probe`, `Val_Physics_Amateur`, and `Val_Ref_Paired` jointly at every validation checkpoint.
 6. **Post-Training `WiSE-FT` Weight-Space Pareto Ensemble** (Wortsman et al., CVPR 2022): Sweeps $\theta(\alpha) = (1 - \alpha)\,\theta_{\text{v3}} + \alpha\,\theta_{\text{v4,EMA}}$ to maximize real-world generalization without regressing on physical benchmarks:
 
-| v4 Model | Params | v4 Steps / Time (RTX 2080 Ti) | Total Tiles Seen | Optimal `WiSE-FT` $\alpha$ | `Train - Val` Overfit Gap (Lower = Safer) | Held-Out Physics Val (v3 → v4) | Held-Out RC Astro Val (v3 → v4) |
+| v4 Model | Params | v4 Steps / Time (RTX 2080 Ti) | Total Tiles Seen | Optimal `WiSE-FT` $\alpha$ | `Train - Val` Overfit Gap (Lower = Safer) | Held-Out Physics Val (v3 → v4) | Held-Out Reference Paired Val (v3 → v4) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`BlurXNet`** | 13.44 M | 2,000 steps / 14.2 min | 132,400 | `1.00` | **`+0.15 dB`** | `32.64 → 32.66 dB` | `30.87 → 36.75 dB` (**`+5.88 dB`**) |
 | **`StarXNet`** | 21.33 M | 3,200 steps / 26.5 min | 151,600 | `1.00` | **`-3.96 dB`** | `35.17 → 36.13 dB` | `44.31 → 45.25 dB` (**`+0.94 dB`**) |
@@ -182,7 +182,7 @@ All models replace blurry pure-MSE training with **Charbonnier, Multi-Scale Spat
 
 ---
 
-## 4. Quantitative Benchmarks & Visual Comparisons (vs Siril 1.4.6 / NASA / Gaia / RC Astro)
+## 4. Quantitative Benchmarks & Visual Comparisons (vs Siril 1.4.6 / NASA / Gaia / Paired Holdout)
 
 ### 4.1 Head-to-Head vs Native Siril 1.4.6 Algorithms
 
@@ -200,18 +200,18 @@ All models replace blurry pure-MSE training with **Charbonnier, Multi-Scale Spat
 | :---: | :---: |
 | ![StarX vs Siril Native](docs/images/vs_siril_3_starx_vs_siril_native.png) | ![SHO Master Dashboard](docs/images/vs_siril_4_sho_master_dashboard.png) |
 
-### 4.2 Held-Out Genuine RC Astro Full-Frame Pairs, Amateur 300s Subs & Official ESA Gaia DR3
+### 4.2 Held-Out Reference Paired Full Frames, Amateur 300s Subs & Official ESA Gaia DR3
 
-- **30 Unseen Held-Out Genuine RC Astro Full-Frame Pairs**:
+- **30 Unseen Held-Out Reference Paired Full Frames**:
   - `BlurX` (13 frames): **`+5.45 dB`** gain over v3 (`28.56 → 34.02 dB`), **`96.78%`** structural correlation
   - `StarX` (8 frames): **`+2.24 dB`** gain over v3 (`38.66 → 40.90 dB`), **`99.09%`** structural correlation
   - `NoiseX` (9 frames): **`+1.36 dB`** gain over v3 (`37.60 → 38.96 dB`), **`96.49%`** structural correlation
 - **18 Unseen Community Amateur 300s Narrowband Single-Sub Test**: **`+6.20 dB`** net PSNR improvement (`19.60 → 25.80 dB`).
 - **Official ESA Gaia DR3 Astrometry & Galaxy Core Retention**: **`89.03%`** mean Gaia DR3 star recall across dense nebular fields (`99.6%` on M57/NGC3132) and **`94.74%`** flux retention on compact extragalactic cores.
 
-| v4 Held-Out RC Astro Agreement & Anti-Overfitting Proof | Official ESA Gaia DR3 Star Recall & Galaxy Core Retention |
+| v4 Held-Out Reference Agreement & Anti-Overfitting Proof | Official ESA Gaia DR3 Star Recall & Galaxy Core Retention |
 | :---: | :---: |
-| ![v4 Anti-Overfit Proof](docs/images/v4_rc_paired_and_anti_overfit_proof.png) | ![Gaia DR3 & Galaxy Core](docs/images/official_gaia_dr3_4panel_validation.png) |
+| ![v4 Anti-Overfit Proof](docs/images/v4_paired_and_anti_overfit_proof.png) | ![Gaia DR3 & Galaxy Core](docs/images/official_gaia_dr3_4panel_validation.png) |
 
 ### 4.3 StarX v5 (`StarXNetV2`) vs Official Open-Source StarNet Across All 6 Channels (`Ha / OIII / SII / R / G / B`)
 

@@ -1,6 +1,6 @@
 """
 End-to-End Quantitative Astronomical Benchmark & Real Siril 1.4.6 CLI Integration Test
-for the RC Astro Narrowband Suite (ZWO ASI294MM Pro Ha / OIII / SII / SHO).
+for the SC Astro Narrowband Suite (ZWO ASI294MM Pro Ha / OIII / SII / SHO).
 """
 
 from __future__ import annotations
@@ -263,7 +263,7 @@ def run_siril_cli_e2e_test() -> dict:
     test_in = e2e_dir / "ha_test_input.fit"
     test_in.write_bytes(src_fit.read_bytes())
 
-    out_fit = e2e_dir / "ha_rc_suite_output.fit"
+    out_fit = e2e_dir / "ha_sc_suite_output.fit"
     if out_fit.exists():
         out_fit.unlink()
 
@@ -279,9 +279,9 @@ def run_siril_cli_e2e_test() -> dict:
         f'pyscript "{bxt_py}" --apply --sharpen-stars 0.30 --sharpen-nonstellar 0.75',
         f'pyscript "{sxt_py}" --apply --generate-stars',
         f'pyscript "{nxt_py}" --apply --denoise 0.88 --detail 0.15',
-        "save ha_rc_suite_output.fit",
+        "save ha_sc_suite_output.fit",
     ]) + "\n"
-    ssf_path = e2e_dir / "run_rc_workflow.ssf"
+    ssf_path = e2e_dir / "run_sc_workflow.ssf"
     ssf_path.write_text(ssf_content, encoding="utf-8")
 
     print("\nExecuting live Siril 1.4.6 CLI workflow (`siril-cli.exe`)...")

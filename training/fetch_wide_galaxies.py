@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 r"""
-RC-Scale Galaxies & Galaxy Clusters (160 Master Frames + 50 Official ESA Gaia DR3 flux-G) Downloader
+Wide-Scale Galaxies & Galaxy Clusters (160 Master Frames + 50 Official ESA Gaia DR3 flux-G) Downloader
 Matching Russell Croman's SXT AI8/AI11 & BXT AI4 Galaxy & Galaxy-Cluster Expansion!
 
 Rules & Design:
@@ -71,7 +71,7 @@ MESSIER_CSV = SIRIL_CAT_DIR / "messier.csv"
 NGC_CSV = SIRIL_CAT_DIR / "ngc.csv"
 SH2_CSV = SIRIL_CAT_DIR / "sh2.csv"
 
-OUT_DIR = ROOT_DIR / "datasets" / "rc_scale" / "galaxies_clusters"
+OUT_DIR = ROOT_DIR / "datasets" / "wide_scale" / "galaxies_clusters"
 MANIFEST_PATH = OUT_DIR / "manifest_galaxies.json"
 
 IMAGE_SIZE = 384
@@ -243,7 +243,7 @@ def collect_existing_nebula_cluster_coords(messier_rows: List[Dict[str, str]]) -
     manifest_candidates = [
         ROOT_DIR / "datasets" / "nebulae_60" / "north_batch" / "manifest_north.json",
         ROOT_DIR / "datasets" / "nebulae_60" / "south_pn_batch" / "manifest_south.json",
-        ROOT_DIR / "datasets" / "rc_scale" / "sharpless_hii" / "manifest_sharpless.json",
+        ROOT_DIR / "datasets" / "wide_scale" / "sharpless_hii" / "manifest_sharpless.json",
     ]
     for mf in manifest_candidates:
         if mf.exists():
@@ -532,7 +532,7 @@ def get_session() -> requests.Session:
         sess = requests.Session()
         sess.headers.update(
             {
-                "User-Agent": "RC-Scale-Galaxies-SirilSuite/1.0 (Astropy; Extragalactic-Research)"
+                "User-Agent": "Wide-Scale-Galaxies-SirilSuite/1.0 (Astropy; Extragalactic-Research)"
             }
         )
         _thread_local.session = sess
@@ -927,7 +927,7 @@ def main() -> int:
     t_start = time.perf_counter()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    log("=== RC-Scale Galaxies & Galaxy Clusters (160 Master Frames + 50 Gaia DR3 flux-G) ===")
+    log("=== Wide-Scale Galaxies & Galaxy Clusters (160 Master Frames + 50 Gaia DR3 flux-G) ===")
     log(f"Temp/Cache dir   : {TMP_DIR}")
     log(f"Output directory : {OUT_DIR}")
 
@@ -1012,7 +1012,7 @@ def main() -> int:
     elapsed_s = time.perf_counter() - t_start
 
     manifest = {
-        "batch": "rc_scale_galaxies_clusters",
+        "batch": "wide_scale_galaxies_clusters",
         "description": (
             "160 Distinct Galaxies & Galaxy Clusters (384x384 float32 TAN ICRS, adaptive FOV 0.14-0.85 deg) "
             "+ 50 Co-Registered Official ESA Gaia DR3 flux-G FITS (27 held-out test, 133 train)"
@@ -1049,7 +1049,7 @@ def main() -> int:
     tmp_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     os.replace(tmp_manifest, MANIFEST_PATH)
 
-    log("\n=== Final RC-Scale Galaxies & Galaxy Clusters Verification Summary ===")
+    log("\n=== Final Wide-Scale Galaxies & Galaxy Clusters Verification Summary ===")
     log(f"Manifest written            : {MANIFEST_PATH}")
     log(f"Completed Distinct Targets  : {len(ordered_targets)}/{TARGET_TOTAL} (train={train_count}, test={test_count})")
     log(

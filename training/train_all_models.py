@@ -1,5 +1,5 @@
 r"""
-Local GPU Training & ONNX Export Pipeline for RC Astro Narrowband Suite for Siril 1.4.6
+Local GPU Training & ONNX Export Pipeline for SC Astro Narrowband Suite for Siril 1.4.6
 Trains:
   1. BlurXNet  -> E:\myAstraAddon\models\blurx_nb_v1.pt  (+ .onnx)
   2. NoiseXNet -> E:\myAstraAddon\models\noisex_nb_v1.pt (+ .onnx)
@@ -289,7 +289,7 @@ def train_single_task(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train RC Astro Narrowband models on local GPU")
+    parser = argparse.ArgumentParser(description="Train SC Astro Narrowband models on local GPU")
     parser.add_argument("--model", choices=["all", "blurx", "noisex", "starx"], default="all")
     parser.add_argument("--steps", type=int, default=1200)
     parser.add_argument("--batch-size", type=int, default=8)
@@ -299,7 +299,7 @@ def main():
     parser.add_argument("--no-resume", action="store_true")
     args = parser.parse_args()
 
-    v3_bank = ROOT / "datasets" / "narrowband_v3_rc_scale_bank.npz"
+    v3_bank = ROOT / "datasets" / "narrowband_v3_wide_scale_bank.npz"
     v2_bank = ROOT / "datasets" / "narrowband_v2_nasa_gaia_bank.npz"
     default_bank = v3_bank if v3_bank.exists() else (v2_bank if v2_bank.exists() else (ROOT / "datasets" / "narrowband_clean_bank.npz"))
     bank_path = Path(args.bank) if args.bank else default_bank

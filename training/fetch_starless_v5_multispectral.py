@@ -232,7 +232,7 @@ def verify_target_zero_leakage(target_id: str, ra: float, dec: float, fov_deg: f
 def build_76_pure_dust_specs() -> List[Dict[str, Any]]:
     """
     Build 76 diverse galactic HII/PDR/dark-cloud/SNR/IFN far-infrared FITS specifications.
-    Note: Targets present in `val` in community_amateur_fits / rc_astro_paired_fits (IC443,
+    Note: Targets present in `val` in community_amateur_fits / ref_paired_fits (IC443,
     NGC6960, NGC2359, Sh2_101, SH2_136) are strictly assigned `split='val'` here as well,
     together with isolated validation complexes (NGC7635, IC2177, Chamaeleon_I, Pipe_B59,
     Polaris_IFN) so zero target overlaps between train and val!
@@ -331,7 +331,7 @@ def build_76_pure_dust_specs() -> List[Dict[str, Any]]:
 
         # =====================================================================
         # Dedicated Validation Targets (100% disjoint from Train AND from Test!)
-        # Aligned with community_amateur_fits & rc_astro_paired_fits `val` split:
+        # Aligned with community_amateur_fits & ref_paired_fits `val` split:
         #   IC443, NGC6960, NGC2359, Sh2_101, SH2_136 + NGC7635, IC2177,
         #   Chamaeleon_I, Pipe_B59, Polaris_IFN
         # =====================================================================

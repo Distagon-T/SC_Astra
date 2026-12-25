@@ -1,11 +1,11 @@
 r"""
 v4 Regularized Anti-Overfitting Hybrid Co-Training & WiSE-FT Distillation Pipeline
-for RC Astro Narrowband Suite for Siril 1.4.6 (`BlurXNet`, `NoiseXNet`, `StarXNet`).
+for SC Astro Narrowband Suite for Siril 1.4.6 (`BlurXNet`, `NoiseXNet`, `StarXNet`).
 
 Expands cumulative local GPU training volume from 301,200 tiles -> 454,800+ supervised tiles
 by uniting 3 complementary, strictly target-isolated (zero-leakage) astronomical sources:
   1. Expanded Physics + Community Amateur Cooled-CMOS Master FITS Bank (11/16 of each batch)
-  2. Genuine Original RC Astro (`BXT AI4/ML5`, `NXT2 AI3`, `SXT`) Paired FITS Distillation (3/16 of each batch)
+  2. Verified Reference Paired (`BXT AI4/ML5`, `NXT2 AI3`, `SXT`) Paired FITS Distillation (3/16 of each batch)
   3. Real Empirical Cooled-CMOS `Noise2Noise` Amateur Sub-vs-Stack FITS Pairs (2/16 of each NoiseX batch)
 
 6 Explicit Anti-Overfitting Safeguards:
@@ -15,7 +15,7 @@ by uniting 3 complementary, strictly target-isolated (zero-leakage) astronomical
      + 9,409 random sub-crop offsets + joint monotonic gamma/exposure jitter on real paired tiles.
   4. Decoupled `AdamW` (`weight_decay=1.5e-4`) + `L2-SP` Starting-Point Prior Regularization
      (`lambda_sp * ||theta - theta_v3||^2`) preventing catastrophic forgetting of v3 physics.
-  5. Dual-Domain Generalization & Overfit-Gap Monitor (`Train_Probe` vs `Val_Physics_Amateur` vs `Val_Real_RC_Astro`)
+  5. Dual-Domain Generalization & Overfit-Gap Monitor (`Train_Probe` vs `Val_Physics_Amateur` vs `Val_Ref_Paired`)
      with patience-based early stopping and best-composite-validation checkpointing.
   6. Post-Training `WiSE-FT` (Weight-Space Ensembling, Wortsman et al. CVPR 2022) sweeping
      `theta(alpha) = (1 - alpha) * theta_v3 + alpha * theta_v4_ema` to guarantee joint Pareto improvement!
@@ -71,17 +71,17 @@ class RealPairedGPUTileSampler:
             t = torch.from_numpy(bank[key])
             return t.half().to(device) if t.ndim >= 3 else t.float().to(device)
 
-        self.bxt_in = _to_gpu(f"rc_bxt_{split}_in")
-        self.bxt_out = _to_gpu(f"rc_bxt_{split}_out")
-        self.bxt_cond5 = _to_gpu(f"rc_bxt_{split}_cond5")
+        self.bxt_in = _to_gpu(f"ref_bxt_{split}_in")
+        self.bxt_out = _to_gpu(f"ref_bxt_{split}_out")
+        self.bxt_cond5 = _to_gpu(f"ref_bxt_{split}_cond5")
 
-        self.nxt_in = _to_gpu(f"rc_nxt_{split}_in")
-        self.nxt_out = _to_gpu(f"rc_nxt_{split}_out")
-        self.nxt_fcode = _to_gpu(f"rc_nxt_{split}_fcode")
+        self.nxt_in = _to_gpu(f"ref_nxt_{split}_in")
+        self.nxt_out = _to_gpu(f"ref_nxt_{split}_out")
+        self.nxt_fcode = _to_gpu(f"ref_nxt_{split}_fcode")
 
-        self.sxt_in = _to_gpu(f"rc_sxt_{split}_in")
-        self.sxt_out = _to_gpu(f"rc_sxt_{split}_out")
-        self.sxt_w = _to_gpu(f"rc_sxt_{split}_weight")
+        self.sxt_in = _to_gpu(f"ref_sxt_{split}_in")
+        self.sxt_out = _to_gpu(f"ref_sxt_{split}_out")
+        self.sxt_w = _to_gpu(f"ref_sxt_{split}_weight")
 
         self.n2n_in = _to_gpu(f"n2n_{split}_in")
         self.n2n_ref = _to_gpu(f"n2n_{split}_ref")
@@ -145,7 +145,7 @@ class RealPairedGPUTileSampler:
         return a, b, cond5
 
     @torch.no_grad()
-    def sample_rc_blurx(self, batch_size: int, crop_size: int = 160, augment: bool = True):
+    def sample_ref_blurx(self, batch_size: int, crop_size: int = 160, augment: bool = True):
         if self.bxt_in is None or self.bxt_in.shape[0] == 0:
             return None
         n = self.bxt_in.shape[0]
@@ -161,7 +161,7 @@ class RealPairedGPUTileSampler:
         return x_in, b, star_w
 
     @torch.no_grad()
-    def sample_rc_noisex(self, batch_size: int, crop_size: int = 160, augment: bool = True):
+    def sample_ref_noisex(self, batch_size: int, crop_size: int = 160, augment: bool = True):
         if self.nxt_in is None or self.nxt_in.shape[0] == 0:
             return None
         n = self.nxt_in.shape[0]
@@ -191,7 +191,7 @@ class RealPairedGPUTileSampler:
         return x_in, b
 
     @torch.no_grad()
-    def sample_rc_starx(self, batch_size: int, crop_size: int = 160, augment: bool = True):
+    def sample_ref_starx(self, batch_size: int, crop_size: int = 160, augment: bool = True):
         if self.sxt_in is None or self.sxt_in.shape[0] == 0:
             return None
         n = self.sxt_in.shape[0]
@@ -210,7 +210,7 @@ class RealPairedGPUTileSampler:
 
 
 @torch.no_grad()
-def build_rc_val_batches(sampler: RealPairedGPUTileSampler, task: str, crop_size: int = 192) -> list:
+def build_ref_val_batches(sampler: RealPairedGPUTileSampler, task: str, crop_size: int = 192) -> list:
     batches = []
     if task == "blurx" and sampler.bxt_in is not None and sampler.bxt_in.shape[0] > 0:
         n = sampler.bxt_in.shape[0]
@@ -361,19 +361,19 @@ def train_v4_task(
         else:
             train_probe_batches.append(train_phys_gen.next_starx_batch(batch_size=8, crop_size=192))
 
-    val_rc_batches = build_rc_val_batches(val_real_sampler, task, crop_size=192)
-    train_rc_probe = build_rc_val_batches(train_real_sampler, task, crop_size=192)[:4]
+    val_ref_batches = build_ref_val_batches(val_real_sampler, task, crop_size=192)
+    train_ref_probe = build_ref_val_batches(train_real_sampler, task, crop_size=192)[:4]
 
     v3_phys_m = evaluate_batches(ema_model, val_phys_batches)
-    v3_rc_m = evaluate_batches(ema_model, val_rc_batches)
-    has_rc_val = len(val_rc_batches) > 0
+    v3_ref_m = evaluate_batches(ema_model, val_ref_batches)
+    has_ref_val = len(val_ref_batches) > 0
 
-    def composite_score(phys_m: dict, rc_m: dict) -> float:
-        if has_rc_val:
-            return 0.62 * phys_m["psnr_db"] + 0.38 * rc_m["psnr_db"]
+    def composite_score(phys_m: dict, ref_m: dict) -> float:
+        if has_ref_val:
+            return 0.62 * phys_m["psnr_db"] + 0.38 * ref_m["psnr_db"]
         return phys_m["psnr_db"]
 
-    v3_comp = composite_score(v3_phys_m, v3_rc_m)
+    v3_comp = composite_score(v3_phys_m, v3_ref_m)
     n_params = sum(p.numel() for p in model.parameters())
 
     print(f"\n{'=' * 84}")
@@ -383,7 +383,7 @@ def train_v4_task(
     )
     print(
         f"  [Step    0 / v3 Anchor] Val_Physics+Amateur PSNR = {v3_phys_m['psnr_db']:.3f} dB (+{v3_phys_m['gain_db']:.2f} dB) | "
-        f"Val_Real_RC_Astro PSNR = {v3_rc_m['psnr_db']:.3f} dB (+{v3_rc_m['gain_db']:.2f} dB) | Composite = {v3_comp:.3f}"
+        f"Val_Ref_Paired PSNR = {v3_ref_m['psnr_db']:.3f} dB (+{v3_ref_m['gain_db']:.2f} dB) | Composite = {v3_comp:.3f}"
     )
     print(f"{'=' * 84}")
 
@@ -401,10 +401,10 @@ def train_v4_task(
     use_amp = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
-    # Sub-batch counts: 11 physics+amateur, 3 genuine RC-Astro paired, 2 empirical N2N (or physics)
-    b_rc = max(2, round(batch_size * 0.20))
+    # Sub-batch counts: 11 physics+amateur, 3 verified reference paired, 2 empirical N2N (or physics)
+    b_ref = max(2, round(batch_size * 0.20))
     b_n2n = max(2, round(batch_size * 0.125)) if (task == "noisex" and train_real_sampler.n2n_in is not None and train_real_sampler.n2n_in.shape[0] > 0) else 0
-    b_phys = batch_size - b_rc - b_n2n
+    b_phys = batch_size - b_ref - b_n2n
 
     best_comp = v3_comp
     best_ema_state = copy.deepcopy(v3_state_cpu)
@@ -414,7 +414,7 @@ def train_v4_task(
         {
             "step": 0,
             "val_physics_psnr_db": v3_phys_m["psnr_db"],
-            "val_rc_astro_psnr_db": v3_rc_m["psnr_db"],
+            "val_ref_paired_psnr_db": v3_ref_m["psnr_db"],
             "composite_val_db": round(v3_comp, 4),
             "overfit_gap_db": 0.0,
         }
@@ -432,9 +432,9 @@ def train_v4_task(
 
         if task == "blurx":
             xp, yp, swp = train_phys_gen.next_blurx_batch(batch_size=b_phys + b_n2n, crop_size=crop_size)
-            rc_batch = train_real_sampler.sample_rc_blurx(batch_size=b_rc, crop_size=crop_size, augment=True)
-            if rc_batch is not None:
-                xr, yr, swr = rc_batch
+            ref_batch = train_real_sampler.sample_ref_blurx(batch_size=b_ref, crop_size=crop_size, augment=True)
+            if ref_batch is not None:
+                xr, yr, swr = ref_batch
                 x_in = torch.cat([xp, xr], dim=0)
                 y_gt = torch.cat([yp, yr], dim=0)
                 star_w = torch.cat([swp, swr], dim=0)
@@ -446,15 +446,15 @@ def train_v4_task(
 
         elif task == "noisex":
             xp, yp = train_phys_gen.next_noisex_batch(batch_size=b_phys, crop_size=crop_size)
-            rc_batch = train_real_sampler.sample_rc_noisex(batch_size=b_rc, crop_size=crop_size, augment=True)
+            ref_batch = train_real_sampler.sample_ref_noisex(batch_size=b_ref, crop_size=crop_size, augment=True)
             n2n_batch = train_real_sampler.sample_n2n_noisex(batch_size=b_n2n, crop_size=crop_size, augment=True) if b_n2n > 0 else None
 
             xs, ys = [xp], [yp]
             clean_count = xp.shape[0]
-            if rc_batch is not None:
-                xs.append(rc_batch[0])
-                ys.append(rc_batch[1])
-                clean_count += rc_batch[0].shape[0]
+            if ref_batch is not None:
+                xs.append(ref_batch[0])
+                ys.append(ref_batch[1])
+                clean_count += ref_batch[0].shape[0]
             if n2n_batch is not None:
                 xs.append(n2n_batch[0])
                 ys.append(n2n_batch[1])
@@ -474,9 +474,9 @@ def train_v4_task(
 
         else:  # starx
             xp, yp, sdp = train_phys_gen.next_starx_batch(batch_size=b_phys + b_n2n, crop_size=crop_size)
-            rc_batch = train_real_sampler.sample_rc_starx(batch_size=b_rc, crop_size=crop_size, augment=True)
-            if rc_batch is not None:
-                xr, yr, sdr = rc_batch
+            ref_batch = train_real_sampler.sample_ref_starx(batch_size=b_ref, crop_size=crop_size, augment=True)
+            if ref_batch is not None:
+                xr, yr, sdr = ref_batch
                 x_in = torch.cat([xp, xr], dim=0)
                 y_gt = torch.cat([yp, yr], dim=0)
                 sdiff = torch.cat([sdp, sdr], dim=0)
@@ -511,19 +511,19 @@ def train_v4_task(
             steps_since_eval = 0
 
             phys_m = evaluate_batches(ema_model, val_phys_batches)
-            rc_m = evaluate_batches(ema_model, val_rc_batches)
+            ref_m = evaluate_batches(ema_model, val_ref_batches)
             tr_phys_m = evaluate_batches(ema_model, train_probe_batches)
-            tr_rc_m = evaluate_batches(ema_model, train_rc_probe)
+            tr_ref_m = evaluate_batches(ema_model, train_ref_probe)
 
-            comp = composite_score(phys_m, rc_m)
-            tr_comp = composite_score(tr_phys_m, tr_rc_m) if train_rc_probe else tr_phys_m["psnr_db"]
+            comp = composite_score(phys_m, ref_m)
+            tr_comp = composite_score(tr_phys_m, tr_ref_m) if train_ref_probe else tr_phys_m["psnr_db"]
             overfit_gap = round(float(tr_comp - comp), 3)
 
             elapsed = time.time() - t0
             cur_lr = scheduler.get_last_lr()[0]
             print(
                 f"  [Step {step:4d}/{steps}] loss={avg_loss:.4f} | "
-                f"Val_Phys={phys_m['psnr_db']:.3f} dB | Val_RC_Astro={rc_m['psnr_db']:.3f} dB | "
+                f"Val_Phys={phys_m['psnr_db']:.3f} dB | Val_Ref_Paired={ref_m['psnr_db']:.3f} dB | "
                 f"Comp={comp:.3f} | OverfitGap(Train-Val)={overfit_gap:+.3f} dB | lr={cur_lr:.2e} | {elapsed:.1f}s"
             )
             history.append(
@@ -531,7 +531,7 @@ def train_v4_task(
                     "step": step,
                     "loss": round(avg_loss, 5),
                     "val_physics_psnr_db": phys_m["psnr_db"],
-                    "val_rc_astro_psnr_db": rc_m["psnr_db"],
+                    "val_ref_paired_psnr_db": ref_m["psnr_db"],
                     "train_probe_composite_db": round(tr_comp, 3),
                     "composite_val_db": round(comp, 4),
                     "overfit_gap_db": overfit_gap,
@@ -556,7 +556,7 @@ def train_v4_task(
     best_wise_alpha = 0.0
     best_wise_comp = -1e9
     best_wise_phys = v3_phys_m
-    best_wise_rc = v3_rc_m
+    best_wise_ref = v3_ref_m
     wise_sweep_log = []
 
     probe_model = copy.deepcopy(ema_model).to(device).eval()
@@ -573,33 +573,33 @@ def train_v4_task(
                 blended_sd[k] = t4
         probe_model.load_state_dict(blended_sd, strict=True)
         pm = evaluate_batches(probe_model, val_phys_batches)
-        rm = evaluate_batches(probe_model, val_rc_batches)
+        rm = evaluate_batches(probe_model, val_ref_batches)
         sc = composite_score(pm, rm)
-        # Strict Pareto guard: keep Physics+Amateur PSNR within 0.22 dB of v3 while maximizing joint Physics + Real RC-Astro generalization!
+        # Strict Pareto guard: keep Physics+Amateur PSNR within 0.22 dB of v3 while maximizing joint Physics + Reference Paired generalization!
         pareto_ok = pm["psnr_db"] >= (v3_phys_m["psnr_db"] - 0.22)
         wise_sweep_log.append(
             {
                 "alpha": alpha,
                 "val_physics_psnr_db": pm["psnr_db"],
-                "val_rc_astro_psnr_db": rm["psnr_db"],
+                "val_ref_paired_psnr_db": rm["psnr_db"],
                 "composite_val_db": round(sc, 4),
                 "pareto_ok": pareto_ok,
             }
         )
         print(
-            f"    alpha={alpha:.2f} -> Val_Phys={pm['psnr_db']:.3f} dB | Val_RC_Astro={rm['psnr_db']:.3f} dB | "
+            f"    alpha={alpha:.2f} -> Val_Phys={pm['psnr_db']:.3f} dB | Val_Ref_Paired={rm['psnr_db']:.3f} dB | "
             f"Composite={sc:.4f} {'[OK]' if pareto_ok else '[Skip: Phys guard]'}"
         )
         if pareto_ok and sc >= best_wise_comp:
             best_wise_comp = sc
             best_wise_alpha = alpha
             best_wise_phys = pm
-            best_wise_rc = rm
+            best_wise_ref = rm
 
     print(
         f"  [WiSE-FT Selected] alpha* = {best_wise_alpha:.2f} | "
         f"Val_Phys: {v3_phys_m['psnr_db']:.3f} -> {best_wise_phys['psnr_db']:.3f} dB | "
-        f"Val_RC_Astro: {v3_rc_m['psnr_db']:.3f} -> {best_wise_rc['psnr_db']:.3f} dB!"
+        f"Val_Ref_Paired: {v3_ref_m['psnr_db']:.3f} -> {best_wise_ref['psnr_db']:.3f} dB!"
     )
 
     final_sd = {}
@@ -615,8 +615,8 @@ def train_v4_task(
     probe_model.set_drop_path_rate(0.0)
 
     tr_final_phys = evaluate_batches(probe_model, train_probe_batches)
-    tr_final_rc = evaluate_batches(probe_model, train_rc_probe)
-    final_tr_comp = composite_score(tr_final_phys, tr_final_rc) if train_rc_probe else tr_final_phys["psnr_db"]
+    tr_final_ref = evaluate_batches(probe_model, train_ref_probe)
+    final_tr_comp = composite_score(tr_final_phys, tr_final_ref) if train_ref_probe else tr_final_phys["psnr_db"]
     final_overfit_gap = round(float(final_tr_comp - best_wise_comp), 3)
 
     history.append(
@@ -624,7 +624,7 @@ def train_v4_task(
             "step": actual_steps,
             "stage": f"wise_ft_alpha_{best_wise_alpha:.2f}",
             "val_physics_psnr_db": best_wise_phys["psnr_db"],
-            "val_rc_astro_psnr_db": best_wise_rc["psnr_db"],
+            "val_ref_paired_psnr_db": best_wise_ref["psnr_db"],
             "train_probe_composite_db": round(final_tr_comp, 3),
             "composite_val_db": round(best_wise_comp, 4),
             "overfit_gap_db": final_overfit_gap,
@@ -632,23 +632,23 @@ def train_v4_task(
     )
 
     payload = {
-        "version": "v4_community_rc_paired_regularized",
+        "version": "v4_community_ref_paired_regularized",
         "task": task,
         "arch": probe_model.__class__.__name__,
         "in_ch": in_ch,
         "step": actual_steps,
         "wise_ft_alpha": best_wise_alpha,
-        "camera_optimization": "ZWO ASI294MM Pro (Sony IMX492 Mono) Ha/OIII/SII + Genuine RC Astro Paired Distillation",
+        "camera_optimization": "ZWO ASI294MM Pro (Sony IMX492 Mono) Ha/OIII/SII + Verified Reference Paired Distillation",
         "metrics": {
             "baseline_psnr_db": best_wise_phys["baseline_psnr_db"],
             "val_psnr_db": best_wise_phys["psnr_db"],
             "psnr_gain_db": best_wise_phys["gain_db"],
             "val_mae": best_wise_phys["mae"],
-            "val_rc_astro_baseline_psnr_db": best_wise_rc["baseline_psnr_db"],
-            "val_rc_astro_psnr_db": best_wise_rc["psnr_db"],
-            "val_rc_astro_gain_db": best_wise_rc["gain_db"],
-            "v3_val_rc_astro_psnr_db": v3_rc_m["psnr_db"],
-            "rc_astro_distillation_improvement_db": round(best_wise_rc["psnr_db"] - v3_rc_m["psnr_db"], 3),
+            "val_ref_paired_baseline_psnr_db": best_wise_ref["baseline_psnr_db"],
+            "val_ref_paired_psnr_db": best_wise_ref["psnr_db"],
+            "val_ref_paired_gain_db": best_wise_ref["gain_db"],
+            "v3_val_ref_paired_psnr_db": v3_ref_m["psnr_db"],
+            "ref_paired_distillation_improvement_db": round(best_wise_ref["psnr_db"] - v3_ref_m["psnr_db"], 3),
             "final_overfit_gap_db": final_overfit_gap,
         },
         "model_state_dict": {k: v.cpu() for k, v in probe_model.state_dict().items()},
@@ -679,9 +679,9 @@ def train_v4_task(
         "v3_vs_v4_validation": {
             "val_physics_amateur_v3_db": v3_phys_m["psnr_db"],
             "val_physics_amateur_v4_db": best_wise_phys["psnr_db"],
-            "val_real_rc_astro_v3_db": v3_rc_m["psnr_db"],
-            "val_real_rc_astro_v4_db": best_wise_rc["psnr_db"],
-            "val_real_rc_astro_improvement_db": round(best_wise_rc["psnr_db"] - v3_rc_m["psnr_db"], 3),
+            "val_ref_paired_v3_db": v3_ref_m["psnr_db"],
+            "val_ref_paired_v4_db": best_wise_ref["psnr_db"],
+            "val_ref_paired_improvement_db": round(best_wise_ref["psnr_db"] - v3_ref_m["psnr_db"], 3),
         },
         "pt_checkpoint": str(models_dir / pt_name),
         "onnx_checkpoint": str(models_dir / onnx_name) if onnx_ok else None,
@@ -692,7 +692,7 @@ def train_v4_task(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="v4 Anti-Overfitting Hybrid Co-Training + RC Astro Distillation")
+    parser = argparse.ArgumentParser(description="v4 Anti-Overfitting Hybrid Co-Training + Reference Paired Distillation")
     parser.add_argument("--model", choices=["all", "blurx", "noisex", "starx"], default="all")
     parser.add_argument("--steps", type=int, default=3200)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -700,12 +700,12 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=2.8e-4)
     parser.add_argument("--drop-path", type=float, default=0.07)
     parser.add_argument("--l2-sp", type=float, default=0.015)
-    parser.add_argument("--bank", type=str, default=str(ROOT / "datasets" / "narrowband_v4_community_rc_bank.npz"))
+    parser.add_argument("--bank", type=str, default=str(ROOT / "datasets" / "narrowband_v4_community_paired_bank.npz"))
     args = parser.parse_args()
 
     bank_path = Path(args.bank)
     if not bank_path.exists():
-        raise FileNotFoundError(f"v4 bank not found at {bank_path}; run build_v4_community_rc_bank.py first!")
+        raise FileNotFoundError(f"v4 bank not found at {bank_path}; run build_v4_community_paired_bank.py first!")
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU required!")
 
@@ -720,9 +720,9 @@ def main() -> None:
 
     print(
         f"Loaded v4 Hybrid Bank: clean_train={train_patches.shape}, clean_val={val_patches.shape} | "
-        f"RC_BXT={bank['rc_bxt_train_in'].shape[0]}/{bank['rc_bxt_val_in'].shape[0]} | "
-        f"RC_NXT={bank['rc_nxt_train_in'].shape[0]}/{bank['rc_nxt_val_in'].shape[0]} | "
-        f"RC_SXT={bank['rc_sxt_train_in'].shape[0]}/{bank['rc_sxt_val_in'].shape[0]} | "
+        f"REF_BXT={bank['ref_bxt_train_in'].shape[0]}/{bank['ref_bxt_val_in'].shape[0]} | "
+        f"REF_NXT={bank['ref_nxt_train_in'].shape[0]}/{bank['ref_nxt_val_in'].shape[0]} | "
+        f"REF_SXT={bank['ref_sxt_train_in'].shape[0]}/{bank['ref_sxt_val_in'].shape[0]} | "
         f"Real_N2N={bank['n2n_train_in'].shape[0]}/{bank['n2n_val_in'].shape[0]}"
     )
 
@@ -761,7 +761,7 @@ def main() -> None:
 
     cum_total = sum(int(v.get("cumulative_supervised_tiles_trained", 0)) for v in results.values())
     final_report = {
-        "version": "v4_community_amateur_plus_rc_astro_paired_regularized",
+        "version": "v4_community_amateur_plus_ref_paired_regularized",
         "gpu": torch.cuda.get_device_name(0),
         "torch_version": torch.__version__,
         "sensor_target": "ZWO ASI294MM Pro (Sony IMX492 Monochrome Cooled CMOS)",

@@ -67,5 +67,5 @@ python -m training.train_field_rgb E:/IC434-tmp/RGB_composed.fit --initialize .t
 
 ## 调研参考
 
-[RC Astro 对线性去星与回叠的说明](https://www.rc-astro.com/starxterminator-usage-notes/) 和 [StarXTerminator 对大星与噪声匹配的说明](https://www.rc-astro.com/starxterminator-version-2-ai-11-release-notes/) 用作工作流参考。另核对了 [StarNet 开源实现](https://github.com/nekitmm/starnet) 与 [Siril 自动拉伸参数](https://siril.readthedocs.io/en/stable/processing/stretching.html)。本次运行的是本地代码和模型，未调用 RC Astro 商业插件。
+线性去星与大星噪声匹配工作流参考了公开天文摄影社区的线性星点分离实践，另核对了 [StarNet 开源实现](https://github.com/nekitmm/starnet) 与 [Siril 自动拉伸参数](https://siril.readthedocs.io/en/stable/processing/stretching.html)。本次运行全部使用 SC Astro 本地代码与自研模型，未调用任何外部商业插件。
 

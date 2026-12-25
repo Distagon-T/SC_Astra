@@ -1,8 +1,8 @@
 r"""
-RC-Scale Vectorized GPU Forward-Physics Self-Labeling Engine (v3: BXT AI4 + SXT AI11 + NXT AI3).
+Wide-Scale Vectorized GPU Forward-Physics Self-Labeling Engine (v3: BXT AI4 + SXT AI11 + NXT AI3).
 
 Zero-CPU-Sync 100% Batched CUDA Tensor Implementation designed for >100,000 tiles/model throughput
-on NVIDIA GeForce RTX 2080 Ti, incorporating all official RC Astro physical regimes:
+on NVIDIA GeForce RTX 2080 Ti, incorporating all deep-sky narrowband and broadband physical regimes:
   - BlurXNet (BXT AI4): Elliptical Moffat seeing, 1st/2nd-order Coma, Astigmatism, Trefoil (3-lobed),
     Defocus annular rings, Guiding Motion-Blur streaks, OIII filter halos, and 2x Drizzle PSF.
   - NoiseXNet (NXT AI3): ZWO ASI294MM Pro (Sony IMX492 Ha/OIII/SII QE + Gain120 HCG + RTS warm pixels),
@@ -458,7 +458,7 @@ def apply_asi294mm_nxt_ai3_noise_gpu(
 
 
 class GPUTrainingBatchGenerator:
-    """High-Throughput Zero-Sync RC-Scale Batch Generator (BXT AI4 + SXT AI11 + NXT AI3)."""
+    """High-Throughput Zero-Sync Wide-Scale Batch Generator (BXT AI4 + SXT AI11 + NXT AI3)."""
 
     def __init__(self, patches_np, device: torch.device, gaia_impulses_np=None):
         self.sampler = NarrowbandPatchSampler(patches_np, device)

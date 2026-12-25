@@ -2,7 +2,7 @@ r"""
 Head-to-Head Live Benchmark & HD Visual Poster Renderer:
 Siril 1.4.6 Built-in Native C Algorithms (`makepsf+rl`, `denoise -da3d`, `starnet`/native star suppression)
 VS
-Our Locally GPU-Trained RC Astro Narrowband Suite v3 (`RC_BlurXTerminator`, `RC_NoiseXTerminator`, `RC_StarXTerminator`).
+Our Locally GPU-Trained SC Astro Narrowband Suite v3 (`SC_BlurX`, `SC_NoiseX`, `SC_StarX`).
 
 Executes REAL `C:\Program Files\Siril\bin\siril-cli.exe` 1.4.6 commands on identical FITS files,
 computes objective quantitative metrics, and renders 4 high-resolution annotated Chinese/English
@@ -60,7 +60,7 @@ from sc_astro_siril.psf_estimator import estimate_psf_field
 from sc_astro_siril.sensor_physics import simulate_asi294mm_stack
 from tests.benchmark_and_siril_e2e import robust_bg_sigma
 from tests.official_nasa_gaia_benchmark import calc_pearson_ssim_proxy, calc_psnr, stretch_to_linear_astro
-from tests.rc_scale_120_benchmark import stretch_with_ref_state
+from tests.wide_scale_120_benchmark import stretch_with_ref_state
 from training.build_v2_nasa_gaia_bank import load_clean_2d_fits, robust_mtf_normalize
 
 SIRIL_CLI = Path(r"C:\Program Files\Siril\bin\siril-cli.exe")
@@ -297,7 +297,7 @@ def draw_horizontal_comparison_bars(
     rect: QRectF,
     items: List[Tuple[str, float, float, str, bool]],
     siril_label: str = "Siril 1.4.6 自带功能",
-    ours_label: str = "我们的 RC Astro v3 (本地 RTX 2080 Ti)",
+    ours_label: str = "我们的 SC Astro v3 (本地 RTX 2080 Ti)",
 ) -> None:
     """
     items: list of (metric_title, siril_val, ours_val, unit_fmt, higher_is_better)
@@ -371,9 +371,9 @@ def main() -> None:
     metrics_report = {}
 
     # =========================================================================
-    # SHOWDOWN 1: DECONVOLUTION — Siril 1.4.6 `makepsf stars + rl` vs `RC_BlurXTerminator v3`
+    # SHOWDOWN 1: DECONVOLUTION — Siril 1.4.6 `makepsf stars + rl` vs `SC_BlurX v3`
     # =========================================================================
-    print("=== Showdown 1: Deconvolution (Siril 1.4.6 Built-in RL vs RC_BlurXTerminator v3) ===")
+    print("=== Showdown 1: Deconvolution (Siril 1.4.6 Built-in RL vs SC_BlurX v3) ===")
     sii_in_path = ROOT / "datasets" / "sample_fits" / "ASI294MM_SII_M16_linear.fit"
     sii_gt_path = ROOT / "datasets" / "sample_fits" / "ASI294MM_SII_M16_gt_clean.fit"
     sii_in = load_fits_32(sii_in_path)
@@ -464,7 +464,7 @@ def main() -> None:
 
     draw_header(
         p1, W1,
-        "反卷积实测对比：Siril 1.4.6 自带 Richardson-Lucy vs 我们的 RC_BlurXTerminator v3",
+        "反卷积实测对比：Siril 1.4.6 自带 Richardson-Lucy vs 我们的 SC_BlurX v3",
         "测试数据：ZWO ASI294MM Pro 单通道 SII (M16 边缘非平稳彗差 + 导星拖线 + RTS 热噪点线性 .fit 堆栈)",
         f"星点圆度提升 {(1 - psf_bxt.median_ellipticity / max(psf_srl.median_ellipticity, 1e-4))*100:+.0f}% | 背景噪点低 {bg_noise_srl/max(bg_noise_bxt,1e-5):.1f}×",
     )
@@ -485,7 +485,7 @@ def main() -> None:
     )
     r_c = draw_panel_card(
         p1, QRectF(28 + 2 * pw, 102, pw - 8, 595), s_bxt[cs],
-        "③ 我们的 RC_BlurXTerminator v3 (30万切片)",
+        "③ 我们的 SC_BlurX v3 (30万切片)",
         f"FWHM: {psf_bxt.median_fwhm:.2f} px | 扁率: {psf_bxt.median_ellipticity:.3f} (正圆!) | 噪点 σ: {bg_noise_bxt:.4f} | {psnr_bxt_sii:.2f} dB",
         "#00e676", "空间可变PSF / 胜出",
     )
@@ -509,10 +509,10 @@ def main() -> None:
     img1.save(str(preview_dir / "vs_siril_1_deconv_blurx_vs_rl.png"))
 
     # =========================================================================
-    # SHOWDOWN 2: DENOISING — Siril 1.4.6 `denoise -da3d` (NL-Bayes) vs `RC_NoiseXTerminator v3`
+    # SHOWDOWN 2: DENOISING — Siril 1.4.6 `denoise -da3d` (NL-Bayes) vs `SC_NoiseX v3`
     # Tested on Held-Out Official NASA Hubble HST Horsehead + ASI294MM Pro Correlated+RTS Stack!
     # =========================================================================
-    print("=== Showdown 2: Denoising (Siril 1.4.6 Built-in NL-Bayes+DA3D vs RC_NoiseXTerminator v3) ===")
+    print("=== Showdown 2: Denoising (Siril 1.4.6 Built-in NL-Bayes+DA3D vs SC_NoiseX v3) ===")
     hst_path = ROOT / "datasets" / "official_nasa_gaia" / "hst_fits" / "HST_IC434_Horsehead_EPO.fits"
     if not hst_path.exists():
         hst_files = sorted((ROOT / "datasets" / "official_nasa_gaia" / "hst_fits").glob("*.fits"))
@@ -611,7 +611,7 @@ def main() -> None:
 
     draw_header(
         p2, W2,
-        "窄带降噪实测对比：Siril 1.4.6 自带 NL-Bayes+DA3D vs 我们的 RC_NoiseXTerminator v3",
+        "窄带降噪实测对比：Siril 1.4.6 自带 NL-Bayes+DA3D vs 我们的 SC_NoiseX v3",
         "权威金标准：NASA 哈勃太空望远镜 (HST) 官方马头星云留出原片 + ASI294MM Pro Drizzle 配准相关噪声与 RTS 热噪点",
         f"PSNR 领先 Siril +{psnr_ours_dn - psnr_siril_dn:.2f} dB | 真值误差低 {(1 - rmse_ours/max(rmse_siril,1e-6))*100:.0f}%",
     )
@@ -632,7 +632,7 @@ def main() -> None:
     )
     r2_3 = draw_panel_card(
         p2, QRectF(26 + 2 * pw2, 102, pw2 - 6, 565), s_ours_nxt[cs2],
-        "③ 我们的 RC_NoiseXTerminator v3",
+        "③ 我们的 SC_NoiseX v3",
         f"PSNR: {psnr_ours_dn:.2f} dB | RMSE: {rmse_ours:.2f}% | 相关度 {corr_ours:.4f}",
         "#00e676", f"胜出 +{psnr_ours_dn - psnr_siril_dn:.2f} dB!",
     )
@@ -662,10 +662,10 @@ def main() -> None:
     img2.save(str(preview_dir / "vs_siril_2_denoise_noisex_vs_nlbayes.png"))
 
     # =========================================================================
-    # SHOWDOWN 3: STAR REMOVAL — Siril 1.4.6 Built-in (`starnet` missing + native `findstar`/fmedian) vs `RC_StarXTerminator v3`
+    # SHOWDOWN 3: STAR REMOVAL — Siril 1.4.6 Built-in (`starnet` missing + native `findstar`/fmedian) vs `SC_StarX v3`
     # Tested on Real Sky IC 434 Horsehead Nebula + Official ESA Gaia DR3!
     # =========================================================================
-    print("=== Showdown 3: Star Removal (Siril 1.4.6 Native Out-of-Box vs RC_StarXTerminator v3) ===")
+    print("=== Showdown 3: Star Removal (Siril 1.4.6 Native Out-of-Box vs SC_StarX v3) ===")
     hh_obs_path = ROOT / "datasets" / "nebulae_60" / "north_batch" / "N03_IC434_Horsehead_Nebula_nebula.fits"
     hh_gaia_path = ROOT / "datasets" / "nebulae_60" / "north_batch" / "N03_IC434_Horsehead_Nebula_gaia_rp.fits"
     hh_raw = load_clean_2d_fits(hh_obs_path)
@@ -695,7 +695,7 @@ def main() -> None:
     # Also run a 13x13 opening for larger stars in native non-AI morphological mode, which still leaves giant halos & diffraction spikes!
     s_siril_native_sl = (1.0 - native_star_mask) * hh_ref_s + native_star_mask * grey_opening(s_fmed_full, size=(9, 9))
 
-    # 3) Run OUR `RC_StarXTerminator v3` via real `siril-cli.exe`!
+    # 3) Run OUR `SC_StarX v3` via real `siril-cli.exe`!
     sxt_script = (ROOT / "siril_plugins" / "SC_Astro_Studio.py").as_posix()
     run_siril_ssf(work, [
         "load star_in.fit",
@@ -761,7 +761,7 @@ def main() -> None:
 
     draw_header(
         p3, W3,
-        "窄带去星实测对比：Siril 1.4.6 自带原生工具 vs 我们的 RC_StarXTerminator v3",
+        "窄带去星实测对比：Siril 1.4.6 自带原生工具 vs 我们的 SC_StarX v3",
         "注：Siril 原生未内置 AI 去星 (starnet 需用户另行安装外部程序)；对比 Siril 原生 findstar+形态学去星 vs 我们的内置 GPU StarXNet",
         f"亮星光晕星芒残留 {ours_resid_halo_pct:.1f}% vs {siril_resid_halo_pct:.1f}% | 无星 PSNR +{psnr_ha_ours_sl - psnr_ha_siril_sl:.2f} dB",
     )
@@ -782,7 +782,7 @@ def main() -> None:
     )
     r3_c = draw_panel_card(
         p3, QRectF(28 + 2 * pw3, 102, pw3 - 8, 595), s_ours_sxt[cs3],
-        "③ 我们的 RC_StarXTerminator v3 (原生内置GPU)",
+        "③ 我们的 SC_StarX v3 (原生内置GPU)",
         f"亮星光晕星芒残留仅 {ours_resid_halo_pct:.1f}% | 马头电离锋保真 {neb_edge_fidelity_ours:.1f}%",
         "#00e676", "星芒全清 / 零麻点",
     )
@@ -808,7 +808,7 @@ def main() -> None:
     # =========================================================================
     # SHOWDOWN 4: FULL SHO HUBBLE PALETTE WORKFLOW MASTER POSTER
     # Siril 1.4.6 Built-in Pipeline (`makepsf+rl` + native star sub + `denoise -da3d`)
-    # VS Our `RC_Astro_Narrowband_Suite v3` (`BlurX -> StarX -> NoiseX`)
+    # VS Our `SC_Astro_Studio v3` (`BlurX -> StarX -> NoiseX`)
     # =========================================================================
     print("=== Showdown 4: Full 3-Channel SHO Hubble Palette Workflow Master Comparison ===")
     sho_in = load_fits_32(ROOT / "datasets" / "sample_fits" / "ASI294MM_SHO_Composite_linear.fit")
@@ -833,7 +833,7 @@ def main() -> None:
         mc = np.clip(gaussian_filter(binary_dilation(hpc > 3.2 * sc, iterations=2).astype(np.float32), sigma=1.2) * 1.3, 0.0, 1.0)
         siril_sho_sl_s[c] = (1.0 - mc) * siril_sho_s[c] + mc * grey_opening(median_filter(siril_sho_s[c], size=7), size=(9, 9))
 
-    # Our RC Astro Narrowband Suite v3 full workflow
+    # Our SC Astro Narrowband Suite v3 full workflow
     sho_bxt, _ = run_blurx(sho_in, BlurXParams(sharpen_stars=0.32, sharpen_nonstellar=0.75, use_gpu=True))
     sho_sl, _, _ = run_starx(sho_bxt, StarXParams(generate_stars=True, use_gpu=True))
     sho_nxt, _ = run_noisex(sho_sl, NoiseXParams(denoise=0.88, detail=0.16, use_gpu=True))
@@ -849,7 +849,7 @@ def main() -> None:
 
     draw_header(
         p4, W4,
-        "全流程终极总榜：Siril 1.4.6 自带算法全家桶 vs 我们的 RC Astro 窄带三件套 v3",
+        "全流程终极总榜：Siril 1.4.6 自带算法全家桶 vs 我们的 SC Astro 窄带三件套 v3",
         "ZWO ASI294MM Pro 三通道哈勃盘 [SII, Ha, OIII] 线性堆栈全流程：反卷积修正 → 无损去星 → 深度窄带降噪",
         "6 大核心指标全胜 | 301,200 切片 GPU 深度学习加持",
     )
@@ -870,7 +870,7 @@ def main() -> None:
     )
     r4_c = draw_panel_card(
         p4, QRectF(28 + 2 * pw4, 102, pw4 - 8, 600), ours_sho_s[cs4],
-        "③ 我们的 RC_Astro_Narrowband_Suite v3 一键流水线",
+        "③ 我们的 SC_Astro_Studio v3 一键流水线",
         "星点 100% 无痕剥离 | 背景如天鹅绒纯净 | 鲍克球尘埃柱极度锐利",
         "#00e676", "全面碾压胜出 ★",
     )

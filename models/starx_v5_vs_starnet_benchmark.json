@@ -6,7 +6,7 @@
     "open_source_starnet_halo_residual": 0.05279,
     "sc_astra_starx_v5_halo_residual": 0.01572
   },
-  "held_out_rc_astro_sxt_test": {
+  "held_out_ref_paired_sxt_test": {
     "count": 0,
     "open_source_starnet_psnr_db": 0.0,
     "sc_astra_starx_v5_psnr_db": 0.0

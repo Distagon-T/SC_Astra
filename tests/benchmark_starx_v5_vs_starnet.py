@@ -5,7 +5,7 @@ Official Open-Source StarNet (`nekitmm/starnet`) vs Old StarX v4 vs New SC_Astra
 
 Evaluates:
   1. Quantitative Per-Channel Benchmark across all 6 channels (`Ha, OIII, SII, R, G, B`, 20 unseen
-     384x384 test scenes per channel = 120 scenes) + Held-Out Real RC Astro SXT Test Pairs.
+     384x384 test scenes per channel = 120 scenes) + Held-Out Reference Paired SXT Test Pairs.
   2. Real-World Full-Resolution Visual Proof on User's Unseen `E:\IC434-tmp\` FITS (`Ha`, `SII`, `R`, `G`, `B`)
      + Held-Out `OIII` (`NGC 6888`), rendering 4-way side-by-side comparison panels.
 """
@@ -169,13 +169,13 @@ def main() -> int:
             f"| Gain = +{r['psnr_advantage_db']:.2f} dB"
         )
 
-    # Held-out Real Official RC Astro SXT Pairs (val/test non-training official SXT references)
-    rc_man_path = ROOT / "datasets" / "rc_astro_paired_fits" / "manifest_rc_astro_pairs.json"
-    rc_sn_psnrs, rc_v5_psnrs = [], []
-    if rc_man_path.is_file():
-        rc_man = json.loads(rc_man_path.read_text(encoding="utf-8"))
-        for entry in rc_man.get("pairs", []):
-            if entry.get("tool") == "starx" and entry.get("split") in ("val", "test") and entry.get("tool_origin") == "rc_sxt_official":
+    # Held-out Verified Reference SXT Pairs (val/test non-training official SXT references)
+    ref_man_path = ROOT / "datasets" / "ref_paired_fits" / "manifest_ref_pairs.json"
+    ref_sn_psnrs, ref_v5_psnrs = [], []
+    if ref_man_path.is_file():
+        ref_man = json.loads(ref_man_path.read_text(encoding="utf-8"))
+        for entry in ref_man.get("pairs", []):
+            if entry.get("tool") == "starx" and entry.get("split") in ("val", "test") and entry.get("tool_origin") == "ref_sxt_verified":
                 bf = Path(entry["before_fits"])
                 af = Path(entry["after_fits"])
                 if bf.is_file() and af.is_file():
@@ -186,14 +186,14 @@ def main() -> int:
                     sn_p = run_opensource_starnet_stretched(b_arr, stride=128)
                     flt = str(entry.get("filter", "Auto"))
                     v5_p, _, _ = run_starx(b_arr, StarXParams(generate_stars=False, filter_override=flt))
-                    rc_sn_psnrs.append(psnr_np(sn_p, a_arr))
-                    rc_v5_psnrs.append(psnr_np(v5_p, a_arr))
+                    ref_sn_psnrs.append(psnr_np(sn_p, a_arr))
+                    ref_v5_psnrs.append(psnr_np(v5_p, a_arr))
 
-    if rc_v5_psnrs:
+    if ref_v5_psnrs:
         print(
-            f"  [Held-Out Real RC Astro SXT Test Set ({len(rc_v5_psnrs)} frames)] "
-            f"Open-Source StarNet: {np.mean(rc_sn_psnrs):.2f} dB | SC_Astra StarX v5: {np.mean(rc_v5_psnrs):.2f} dB "
-            f"(+{np.mean(rc_v5_psnrs) - np.mean(rc_sn_psnrs):.2f} dB)"
+            f"  [Held-Out Reference Paired SXT Test Set ({len(ref_v5_psnrs)} frames)] "
+            f"Open-Source StarNet: {np.mean(ref_sn_psnrs):.2f} dB | SC_Astra StarX v5: {np.mean(ref_v5_psnrs):.2f} dB "
+            f"(+{np.mean(ref_v5_psnrs) - np.mean(ref_sn_psnrs):.2f} dB)"
         )
 
     # =========================================================================
@@ -399,10 +399,10 @@ def main() -> int:
             "open_source_starnet_halo_residual": round(float(np.mean(all_sn_halo_res)), 5),
             "sc_astra_starx_v5_halo_residual": round(float(np.mean(all_v5_halo_res)), 5),
         },
-        "held_out_rc_astro_sxt_test": {
-            "count": len(rc_v5_psnrs),
-            "open_source_starnet_psnr_db": round(float(np.mean(rc_sn_psnrs)), 3) if rc_sn_psnrs else 0.0,
-            "sc_astra_starx_v5_psnr_db": round(float(np.mean(rc_v5_psnrs)), 3) if rc_v5_psnrs else 0.0,
+        "held_out_ref_paired_sxt_test": {
+            "count": len(ref_v5_psnrs),
+            "open_source_starnet_psnr_db": round(float(np.mean(ref_sn_psnrs)), 3) if ref_sn_psnrs else 0.0,
+            "sc_astra_starx_v5_psnr_db": round(float(np.mean(ref_v5_psnrs)), 3) if ref_v5_psnrs else 0.0,
         },
         "per_channel": per_channel_report,
     }

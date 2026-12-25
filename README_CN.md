@@ -36,7 +36,7 @@
 1. [SC Astro Studio 界面实机预览](#一sc-astro-studio-界面实机预览)
 2. [项目是如何开发的（系统架构、网络设计与天体物理工程）](#二项目是如何开发的系统架构网络设计与天体物理工程)
 3. [模型是如何训练的（四阶段 1,865 幅 FITS、物理退化、损失函数与六重防过拟合）](#三模型是如何训练的四阶段-1865-幅-fits物理退化损失函数与六重防过拟合)
-4. [量化评测与实机对比图（vs Siril 1.4.6 自带功能 / NASA / Gaia / 原版 RC Astro 留出集）](#四量化评测与实机对比图)
+4. [量化评测与实机对比图（vs Siril 1.4.6 自带功能 / NASA / Gaia / 参考配对留出集）](#四量化评测与实机对比图)
 5. [快速安装与使用指南（Windows CUDA & macOS Apple Silicon M1–M4）](#五快速安装与使用指南windows-cuda--macos-apple-silicon-m1m4)
 6. [使用您自己的 FITS 素材继续微调与复现训练](#六使用您自己的-fits-素材继续微调与复现训练)
 
@@ -141,8 +141,8 @@ $$
 | :---: | :--- | :---: | :---: | :--- |
 | **v1 基线版** | 首批高信噪窄带发射星云母片 + ASI294MM 合成样本 | 40+ | ~60,000 | 跑通三件套闭环与 MTF 线性域无损推断 |
 | **v2 NASA + Gaia 版** | 扩展南北天 **67 个目标星云** + 官方 **NASA HST/JWST**（92 幅）+ **ESA Gaia DR3** 天体测量星表交叉验证（64 个视场） | 220+ | ~150,000 | `BlurX/NoiseX` 在空间望远镜真值上建立高保真先验；`StarX` 对 Gaia DR3 实测恒星召回达 **`89.03%`** |
-| **v3 RC-Scale 广谱版** | 大幅扩展 **Sharpless 180 个窄带星云**、**160 个星系与星系团**、**140 个高难度球状星团/暗星云/反射星云** 与扩展 NASA 太空母片（共 **815 个独立天体**） | 1,161 | 301,200 | 对齐商业级广谱场景覆盖，紧凑河外星系核区去星通量保留率达 **`94.74%`**（绝不把小星系当恒星挖掉） |
-| **v4 社区实拍 + 原版 RC 配对防过拟合终极版** | 新增 **`280` 个天文社区爱好者冷冻黑白 CMOS 实拍 `.fits`**（MOANA/CDK14/Zenodo 51 目标，含 128 幅主堆栈 + 76 组真实多单帧 `1-sub vs 3-sub` `Noise2Noise` 配对）+ **`212` 组（`424` 个 `.fits`）经亚像素配准与连续谱光度标定的原版商业 RC Astro 处理前后配对样本**（30 个目标） | **1,865** | **400,400+** | 引入六重防过拟合机制与 `WiSE-FT` 集成；在 **30 组完全未见的原版 RC Astro 留出整幅原片** 上实现大幅跃升且过拟合间隙 $\le 0.15\text{ dB}$ |
+| **v3 广谱扩展版 (Wide-Scale)** | 大幅扩展 **Sharpless 180 个窄带星云**、**160 个星系与星系团**、**140 个高难度球状星团/暗星云/反射星云** 与扩展 NASA 太空母片（共 **815 个独立天体**） | 1,161 | 301,200 | 覆盖广谱深空天体场景，紧凑河外星系核区去星通量保留率达 **`94.74%`**（绝不把小星系当恒星挖掉） |
+| **v4 社区实拍 + 参考配对防过拟合终极版** | 新增 **`280` 个天文社区爱好者冷冻黑白 CMOS 实拍 `.fits`**（MOANA/CDK14/Zenodo 51 目标，含 128 幅主堆栈 + 76 组真实多单帧 `1-sub vs 3-sub` `Noise2Noise` 配对）+ **`212` 组（`424` 个 `.fits`）经亚像素配准与连续谱光度标定的参考处理前后配对样本**（30 个目标） | **1,865** | **400,400+** | 引入六重防过拟合机制与 `WiSE-FT` 集成；在 **30 组完全未见的留出整幅参考配对原片** 上实现大幅跃升且过拟合间隙 $\le 0.15\text{ dB}$ |
 
 ### 3.2 GPU 实时物理前向退化引擎 (`training/forward_degradation.py`)
 
@@ -162,14 +162,14 @@ $$
 
 ### 3.4 v4 六重防过拟合工程保障与训练超参数 (`training/train_v4_regularized.py`)
 
-1. **天体目标级零泄漏分集（Target-Level Disjoint Split）**：严格按天体目标 ID 划分 `train / val / test`，0.0% 空间或目标泄漏；`Batch=16` 内采用 **11/16 物理+社区母片 + 3/16 原版 RC Astro 真实配对（NoiseX 含 2/16 真实 `Noise2Noise` 窄带单帧对）**。
+1. **天体目标级零泄漏分集（Target-Level Disjoint Split）**：严格按天体目标 ID 划分 `train / val / test`，0.0% 空间或目标泄漏；`Batch=16` 内采用 **11/16 物理+社区母片 + 3/16 参考配对真实样本（NoiseX 含 2/16 真实 `Noise2Noise` 窄带单帧对）**。
 2. **深度递增随机深度 (`DropPath`, `max_rate = 0.07`)**：0 额外参数，推理与 ONNX 导出零开销。
 3. **严格 $D_4$ 二面体李群 8× 等变几何增强 + 单调伽马抖动**：对 `BlurXNet` 椭圆 PSF 方向张量实施精确李群等变变换（X/Y 翻转使 $\sin 2\theta \mapsto -\sin 2\theta$，转置使 $\cos 2\theta \mapsto -\cos 2\theta$）。
 4. **解耦权重衰减 `AdamW` (`wd = 1.5e-4`) + `L2-SP` 先验起点锚定正则**（$\lambda_{\text{SP}} = 0.015$）+ `EMA (0.996)`。
-5. **双验证域泛化与过拟合间隙实时监控**（`Val_Physics_Amateur` + `Val_Real_RC_Astro`）。
+5. **双验证域泛化与过拟合间隙实时监控**（`Val_Physics_Amateur` + `Val_Ref_Paired`）。
 6. **训练后 `WiSE-FT` 权重空间帕累托集成**（$\theta(\alpha) = (1 - \alpha)\,\theta_{\text{v3}} + \alpha\,\theta_{\text{v4,EMA}}$）：
 
-| v4 模型 | 参数量 | v4 步数 / 耗时 (RTX 2080 Ti) | 累计训练切片 | 最优 `WiSE-FT` $\alpha$ | `Train - Val` 过拟合间隙 (越低越防过拟合) | 留出物理验证集 (v3 → v4) | 留出 RC Astro 验证集 (v3 → v4) |
+| v4 模型 | 参数量 | v4 步数 / 耗时 (RTX 2080 Ti) | 累计训练切片 | 最优 `WiSE-FT` $\alpha$ | `Train - Val` 过拟合间隙 (越低越防过拟合) | 留出物理验证集 (v3 → v4) | 留出参考配对验证集 (v3 → v4) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`BlurXNet`** | 13.44 M | 2,000 steps / 14.2 min | 132,400 | `1.00` | **`+0.15 dB`** | `32.64 → 32.66 dB` | `30.87 → 36.75 dB` (**`+5.88 dB`**) |
 | **`StarXNet`** | 21.33 M | 3,200 steps / 26.5 min | 151,600 | `1.00` | **`-3.96 dB`** | `35.17 → 36.13 dB` | `44.31 → 45.25 dB` (**`+0.94 dB`**) |
@@ -195,15 +195,15 @@ $$
 | :---: | :---: |
 | ![StarX vs Siril Native](docs/images/vs_siril_3_starx_vs_siril_native.png) | ![SHO Master Dashboard](docs/images/vs_siril_4_sho_master_dashboard.png) |
 
-### 4.2 30 组未见原版 RC Astro 留出原片 + 18 组爱好者 300s 窄带单帧 + ESA Gaia DR3 评测
+### 4.2 30 组未见参考配对留出原片 + 18 组爱好者 300s 窄带单帧 + ESA Gaia DR3 评测
 
-- **30 组完全未见的原版商业 RC Astro 处理前后整幅原片留出测试**：`BlurX` 较 v3 跃升 **`+5.45 dB`**（`34.02 dB`, 结构相关 `96.78%`），`StarX` 跃升 **`+2.24 dB`**（`40.90 dB`, `99.09%`），`NoiseX` 跃升 **`+1.36 dB`**（`38.96 dB`, `96.49%`）。
+- **30 组完全未见的参考处理前后整幅原片留出测试**：`BlurX` 较 v3 跃升 **`+5.45 dB`**（`34.02 dB`, 结构相关 `96.78%`），`StarX` 跃升 **`+2.24 dB`**（`40.90 dB`, `99.09%`），`NoiseX` 跃升 **`+1.36 dB`**（`38.96 dB`, `96.49%`）。
 - **18 组完全未见的社区爱好者 300s 窄带单帧实拍测试**：净增益 **`+6.20 dB`**（`19.60 → 25.80 dB`）。
 - **官方 ESA Gaia DR3 天体测量验证 & 河外星系核保护**：Gaia 恒星平均召回率 **`89.03%`**，紧凑星系核通量保留率 **`94.74%`**。
 
-| v4 原版 RC Astro 留出集吻合度与防过拟合实证 | 官方 ESA Gaia DR3 恒星召回与星系核保护验证 |
+| v4 参考配对留出集吻合度与防过拟合实证 | 官方 ESA Gaia DR3 恒星召回与星系核保护验证 |
 | :---: | :---: |
-| ![v4 Anti-Overfit Proof](docs/images/v4_rc_paired_and_anti_overfit_proof.png) | ![Gaia DR3 & Galaxy Core](docs/images/official_gaia_dr3_4panel_validation.png) |
+| ![v4 Anti-Overfit Proof](docs/images/v4_paired_and_anti_overfit_proof.png) | ![Gaia DR3 & Galaxy Core](docs/images/official_gaia_dr3_4panel_validation.png) |
 
 ### 4.3 `StarX v5` (`StarXNetV2`) vs 开源官方 StarNetV2 六通道定量盲测与 `8288×5644` 马头星云实测
 

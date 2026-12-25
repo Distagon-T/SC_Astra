@@ -1,8 +1,8 @@
 r"""
-RC-Scale 120+ Full-Frame Multi-Category Holdout Benchmark Suite (v3).
+Wide-Scale 120+ Full-Frame Multi-Category Holdout Benchmark Suite (v3).
 
 Evaluates BlurXTerminator, NoiseXTerminator, and StarXTerminator across 120+ strictly held-out
-full-frame astronomical FITS images (>1,000 test tiles!) spanning all 6 RC Astro tough-case categories:
+full-frame astronomical FITS images (>1,000 test tiles!) spanning all 6 deep-sky tough-case categories:
   1. Narrowband & Emission Nebulae (Sharpless Sh2 + IPHAS/VPHAS+ 656.3nm Ha)
   2. Galaxies & Galaxy Clusters (SXT AI8/AI11 Galaxy-Core & Spiral-Arm Retention Benchmark!)
   3. Dark & Reflection Molecular Dust Clouds (LDN / Pleiades / Low-SNR Faint Dust Preservation!)
@@ -64,9 +64,9 @@ def stretch_with_ref_state(img_lin: np.ndarray, ref_state: dict) -> np.ndarray:
 
 
 def main() -> None:
-    sum_path = ROOT / "datasets" / "v3_rc_scale_summary.json"
+    sum_path = ROOT / "datasets" / "v3_wide_scale_summary.json"
     if not sum_path.exists():
-        raise FileNotFoundError(f"Missing {sum_path}; run build_v3_rc_scale_bank.py first.")
+        raise FileNotFoundError(f"Missing {sum_path}; run build_v3_wide_scale_bank.py first.")
 
     summary = json.loads(sum_path.read_text(encoding="utf-8"))
     holdouts: List[dict] = summary.get("holdout_test_suite", [])
@@ -89,7 +89,7 @@ def main() -> None:
     galaxy_core_retentions = []
     saved_galaxy_panel = False
 
-    print(f"Running RC-Scale Full-Frame Evaluation across {len(holdouts)} strictly held-out test FITS...")
+    print(f"Running Wide-Scale Full-Frame Evaluation across {len(holdouts)} strictly held-out test FITS...")
 
     for cat, items in sorted(by_cat.items()):
         c_noisex_in, c_noisex_out, c_nr = [], [], []
@@ -171,7 +171,7 @@ def main() -> None:
                     st_vis, _ = mtf_stretch(st_lin, target_median=0.10)
                     sep = np.ones((384, 4), dtype=np.float32)
                     gpanel = np.concatenate([ref_s, sep, sl_s, sep, st_vis], axis=1)
-                    save_preview_png(gpanel, preview_dir / "rc_scale_galaxy_core_retention_sxt.png")
+                    save_preview_png(gpanel, preview_dir / "wide_scale_galaxy_core_retention_sxt.png")
                     saved_galaxy_panel = True
 
             if item.get("gaia_fits"):
@@ -229,9 +229,9 @@ def main() -> None:
         "elapsed_sec": round(time.time() - t0, 2),
     }
 
-    out_json = ROOT / "models" / "rc_scale_120_benchmark_report.json"
+    out_json = ROOT / "models" / "wide_scale_120_benchmark_report.json"
     out_json.write_text(json.dumps(final_report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print("\n=== RC-SCALE 120+ FULL-FRAME MULTI-CATEGORY BENCHMARK SUMMARY ===")
+    print("\n=== WIDE-SCALE 120+ FULL-FRAME MULTI-CATEGORY BENCHMARK SUMMARY ===")
     print(json.dumps(final_report, indent=2, ensure_ascii=False))
 
 

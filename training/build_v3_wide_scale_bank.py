@@ -1,5 +1,5 @@
 r"""
-RC-Scale Master Dataset & Zero-Leakage 120+ Full-Frame Multi-Category Test Suite Builder (v3).
+Wide-Scale Master Dataset & Zero-Leakage 120+ Full-Frame Multi-Category Test Suite Builder (v3).
 
 Aggregates 1,100+ real verified astronomical FITS across 550+ distinct celestial targets:
   1. Narrowband & Emission Nebulae (245+ targets: North/South 64 + Sharpless Sh2 180+)
@@ -9,8 +9,8 @@ Aggregates 1,100+ real verified astronomical FITS across 550+ distinct celestial
   5. Official ESA Gaia DR3 Space-Astrometry Flux Maps (295+ co-registered flux-G / flux-Rp / flux-Bp FITS)
 
 Outputs:
-  - `E:\myAstraAddon\datasets\narrowband_v3_rc_scale_bank.npz` (4,500+ clean 256x256 master tiles + 600+ Gaia DR3 empirical star maps)
-  - `E:\myAstraAddon\datasets\v3_rc_scale_summary.json` (indexing 120+ strictly held-out full-frame test FITS across all 6 RC Astro categories!)
+  - `E:\myAstraAddon\datasets\narrowband_v3_wide_scale_bank.npz` (4,500+ clean 256x256 master tiles + 600+ Gaia DR3 empirical star maps)
+  - `E:\myAstraAddon\datasets\v3_wide_scale_summary.json` (indexing 120+ strictly held-out full-frame test FITS across all 6 deep-sky categories!)
 """
 
 from __future__ import annotations
@@ -214,19 +214,19 @@ def main() -> None:
             ingest_collection(pfiles, mmap, "emission_narrowband_nebulae", patches_per_frame=4, default_test_mod=8)
 
     # 2. R1 180+ Sharpless HII Narrowband Nebulae
-    sh_dir = ds_dir / "rc_scale" / "sharpless_hii"
+    sh_dir = ds_dir / "wide_scale" / "sharpless_hii"
     if sh_dir.exists():
         mmap = load_manifest_splits(sh_dir / "manifest_sharpless.json")
         ingest_collection(sorted(sh_dir.glob("*_nebula.fits")), mmap, "emission_narrowband_nebulae", patches_per_frame=4, default_test_mod=6)
 
     # 3. R2 160+ Galaxies & Galaxy Clusters
-    gal_dir = ds_dir / "rc_scale" / "galaxies_clusters"
+    gal_dir = ds_dir / "wide_scale" / "galaxies_clusters"
     if gal_dir.exists():
         mmap = load_manifest_splits(gal_dir / "manifest_galaxies.json")
         ingest_collection(sorted(gal_dir.glob("*.fits")), mmap, "galaxies_and_galaxy_clusters", patches_per_frame=4, default_test_mod=6)
 
     # 4. R3 140+ Tough Cases (LDN Dark Dust, Globular/Open Clusters, Wide-Field Crowded, Beacon Star Halos)
-    tc_dir = ds_dir / "rc_scale" / "tough_cases"
+    tc_dir = ds_dir / "wide_scale" / "tough_cases"
     if tc_dir.exists():
         mmap = load_manifest_splits(tc_dir / "manifest_tough_cases.json")
         ingest_collection(sorted(tc_dir.glob("*.fits")), mmap, "tough_cases", patches_per_frame=3, default_test_mod=5)
@@ -253,7 +253,7 @@ def main() -> None:
                         else:
                             gaia_train.extend(gcrops)
 
-    exp_nasa_dir = ds_dir / "rc_scale" / "nasa_space_expanded"
+    exp_nasa_dir = ds_dir / "wide_scale" / "nasa_space_expanded"
     if exp_nasa_dir.exists():
         mmap = load_manifest_splits(exp_nasa_dir / "manifest_nasa_expanded.json")
         ingest_collection(sorted(exp_nasa_dir.glob("*.fit*")), mmap, "official_nasa_space_telescopes", patches_per_frame=4, default_test_mod=4)
@@ -270,7 +270,7 @@ def main() -> None:
     g_tr_arr = np.stack(gaia_train if gaia_train else [np.zeros((256, 256), np.float32)], axis=0).astype(np.float32)
     g_va_arr = np.stack(gaia_val if gaia_val else g_tr_arr[:24], axis=0).astype(np.float32)
 
-    out_npz = ds_dir / "narrowband_v3_rc_scale_bank.npz"
+    out_npz = ds_dir / "narrowband_v3_wide_scale_bank.npz"
     np.savez_compressed(
         str(out_npz),
         train_patches=tr_arr,
@@ -292,10 +292,10 @@ def main() -> None:
         "category_breakdown": category_stats,
         "holdout_test_suite": holdout_test_suite,
     }
-    sum_path = ds_dir / "v3_rc_scale_summary.json"
+    sum_path = ds_dir / "v3_wide_scale_summary.json"
     sum_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print("=== V3 RC-SCALE MASTER DATASET & 120+ TEST SUITE COMPLETE ===")
+    print("=== V3 WIDE-SCALE MASTER DATASET & 120+ TEST SUITE COMPLETE ===")
     print(f"Total Verified FITS Files on E: Drive: {len(all_repo_fits)}")
     print(f"Distinct Celestial Targets Covered:    {len(distinct_targets)}")
     print(f"Official ESA Gaia DR3 Flux FITS Maps:  {gaia_fits_count}")

@@ -74,7 +74,7 @@ _MPS_FP16_AUTOCAST_OK: Optional[bool] = None
 
 def get_models_dir() -> Path:
     """Return cross-platform directory holding trained `.pt` / `.onnx` weights."""
-    env_dir = os.environ.get("SC_ASTRO_MODELS_DIR") or os.environ.get("RC_ASTRO_MODELS_DIR")
+    env_dir = os.environ.get("SC_ASTRO_MODELS_DIR")
     if env_dir:
         return Path(env_dir).expanduser().resolve()
     pkg_models = Path(__file__).resolve().parent.parent / "models"

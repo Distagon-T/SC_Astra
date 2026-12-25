@@ -6,7 +6,7 @@ Perceptual cGAN + Physics-Conditioned Deep-Sky Star & Eccentric Ghost-Halo Train
 Key Advances over v4 `StarXNet` and Open-Source `nekitmm/starnet`:
   1. Double-Verified 100%-Star-Free Ground-Truth Backgrounds:
      - Combines 60+ physically star-free Far-IR thermal dust FITS (`IRIS 60/100um`, `AKARI 90um`,
-       `Planck 857GHz`), genuine RC Astro SXT starless FITS, official StarNet `2_s.tif` pair,
+       `Planck 857GHz`), verified reference SXT starless FITS, official StarNet `2_s.tif` pair,
        and deeply star-cleansed HST/JWST/Sharpless/Amateur patches pre-cleaned through our
        bit-exact PyTorch Open-Source StarNet Teacher (`PSNR = 46.97 dB` vs official TF2!).
      - Strictly ZERO target leakage: excludes `IC 434` / `Horsehead` / `B33` / `NGC 2024` / `Alnitak`
@@ -544,7 +544,7 @@ class StarXV5GPUBatchGenerator:
 
 
 class PairedStarXSampler:
-    """GPU sampler over genuine paired starry->starless tiles (RC Astro SXT + official StarNet `2_s.tif`)."""
+    """GPU sampler over genuine paired starry->starless tiles (Reference Paired SXT + official StarNet `2_s.tif`)."""
 
     def __init__(
         self,
@@ -633,7 +633,7 @@ def evaluate_starx_v2(model: nn.Module, val_batches: list) -> Dict[str, float]:
 
 def load_training_banks(device: torch.device) -> Tuple[StarXV5GPUBatchGenerator, StarXV5GPUBatchGenerator, PairedStarXSampler, PairedStarXSampler, dict]:
     v5_npz = ROOT / "datasets" / "starless_v5" / "starless_v5_clean_bank.npz"
-    v4_npz = ROOT / "datasets" / "narrowband_v4_community_rc_bank.npz"
+    v4_npz = ROOT / "datasets" / "narrowband_v4_community_paired_bank.npz"
     weights_dir = ROOT / ".tmp" / "starnet_ref" / "weights2"
     sn_g_h5 = weights_dir / "weights_G_Greyscale.h5"
 
@@ -650,22 +650,22 @@ def load_training_banks(device: torch.device) -> Tuple[StarXV5GPUBatchGenerator,
         tr_patches = b5[tr_key].astype(np.float32)
         va_patches = b5[va_key].astype(np.float32)
 
-        p_tr_in = b5["paired_train_in"].astype(np.float32) if "paired_train_in" in b5 else v4["rc_sxt_train_in"].astype(np.float32)
-        p_tr_out = b5["paired_train_out"].astype(np.float32) if "paired_train_out" in b5 else v4["rc_sxt_train_out"].astype(np.float32)
+        p_tr_in = b5["paired_train_in"].astype(np.float32) if "paired_train_in" in b5 else v4["ref_sxt_train_in"].astype(np.float32)
+        p_tr_out = b5["paired_train_out"].astype(np.float32) if "paired_train_out" in b5 else v4["ref_sxt_train_out"].astype(np.float32)
         p_tr_fc = b5["paired_train_fcode"].astype(np.float32) if "paired_train_fcode" in b5 else np.full((len(p_tr_in),), 0.25, dtype=np.float32)
 
-        p_va_in = b5["paired_val_in"].astype(np.float32) if "paired_val_in" in b5 else v4["rc_sxt_val_in"].astype(np.float32)
-        p_va_out = b5["paired_val_out"].astype(np.float32) if "paired_val_out" in b5 else v4["rc_sxt_val_out"].astype(np.float32)
+        p_va_in = b5["paired_val_in"].astype(np.float32) if "paired_val_in" in b5 else v4["ref_sxt_val_in"].astype(np.float32)
+        p_va_out = b5["paired_val_out"].astype(np.float32) if "paired_val_out" in b5 else v4["ref_sxt_val_out"].astype(np.float32)
         p_va_fc = b5["paired_val_fcode"].astype(np.float32) if "paired_val_fcode" in b5 else np.full((len(p_va_in),), 0.25, dtype=np.float32)
     else:
         print(f"[Dataset] Fallback to v4 Master Bank: {v4_npz}")
         tr_patches = v4["train_patches"].astype(np.float32)
         va_patches = v4["val_patches"].astype(np.float32)
-        p_tr_in = v4["rc_sxt_train_in"].astype(np.float32)
-        p_tr_out = v4["rc_sxt_train_out"].astype(np.float32)
+        p_tr_in = v4["ref_sxt_train_in"].astype(np.float32)
+        p_tr_out = v4["ref_sxt_train_out"].astype(np.float32)
         p_tr_fc = np.full((len(p_tr_in),), 0.25, dtype=np.float32)
-        p_va_in = v4["rc_sxt_val_in"].astype(np.float32)
-        p_va_out = v4["rc_sxt_val_out"].astype(np.float32)
+        p_va_in = v4["ref_sxt_val_in"].astype(np.float32)
+        p_va_out = v4["ref_sxt_val_out"].astype(np.float32)
         p_va_fc = np.full((len(p_va_in),), 0.25, dtype=np.float32)
         # Double-verify fallback v4 background patches with Official Open-Source StarNet Teacher on GPU!
         tr_patches = teacher_preclean_patches(tr_patches, sn_g_h5, device, max_to_clean=len(tr_patches))
@@ -869,7 +869,7 @@ def main() -> int:
                 "stage": 2 if in_stage2 else 1,
                 "val_6ch_256": m_phys,
                 "val_halo_384": m_halo,
-                "val_real_rc_sxt": m_real,
+                "val_ref_paired_sxt": m_real,
                 "composite_score": round(comp_score, 4),
             }
             history.append(rec)

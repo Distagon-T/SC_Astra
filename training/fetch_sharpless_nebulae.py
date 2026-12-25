@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""
 Sharpless HII Catalog (Sh2) 180 Distinct Nebulae & Official ESA Gaia DR3 flux-Rp Downloader
-(Subagent R1 -> E:\myAstraAddon\datasets\rc_scale\sharpless_hii\).
+(Subagent R1 -> E:\myAstraAddon\datasets\wide_scale\sharpless_hii\).
 
 Rules & Design:
   1. Zero C: temp/cache usage: forces TEMP, TMP, TMPDIR, ASTROPY_CACHE_DIR to E:\myAstraAddon\.tmp
@@ -73,7 +73,7 @@ EXISTING_MANIFESTS = [
     ROOT_DIR / "datasets" / "nebulae_60" / "south_pn_batch" / "manifest_south.json",
 ]
 
-OUT_DIR = ROOT_DIR / "datasets" / "rc_scale" / "sharpless_hii"
+OUT_DIR = ROOT_DIR / "datasets" / "wide_scale" / "sharpless_hii"
 MANIFEST_PATH = OUT_DIR / "manifest_sharpless.json"
 
 TARGET_COUNT = 180
@@ -93,7 +93,7 @@ CDS_HIPS2FITS_ENDPOINTS = [
 ]
 NASA_SKYVIEW_ENDPOINT = "https://skyview.gsfc.nasa.gov/current/cgi/runquery.pl"
 
-USER_AGENT = "RC-Astro-Siril-SharplessDownloader/1.0 (Astropy; Open-Science Research)"
+USER_AGENT = "SC-Astro-Siril-SharplessDownloader/1.0 (Astropy; Open-Science Research)"
 
 _thread_local = threading.local()
 _print_lock = threading.Lock()
@@ -865,7 +865,7 @@ def main() -> int:
     summary["errors"] = errors
 
     manifest = {
-        "batch": "rc_scale_sharpless_hii",
+        "batch": "wide_scale_sharpless_hii",
         "description": (
             "180 Distinct Sharpless HII Emission Nebulae (384x384 float32 TAN ICRS, fov=0.55 deg) "
             "+ 60 Co-Registered Official ESA Gaia DR3 flux-Rp FITS (30 held-out test, 150 train)"
@@ -887,7 +887,7 @@ def main() -> int:
     tmp_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     os.replace(tmp_manifest, MANIFEST_PATH)
 
-    log("\n=== SHARPLESS HII RC-SCALE DOWNLOAD & VERIFICATION SUMMARY ===")
+    log("\n=== SHARPLESS HII WIDE-SCALE DOWNLOAD & VERIFICATION SUMMARY ===")
     log(json.dumps(summary, indent=2))
     log(f"Manifest saved to: {MANIFEST_PATH} (elapsed: {elapsed_total:.2f}s)")
 

@@ -63,7 +63,7 @@ MANIFEST_PATH = OUT_ROOT / "manifest_official.json"
 HIPS2FITS_URL = "https://alasky.cds.unistra.fr/hips-image-services/hips2fits"
 NASA_IMAGES_SEARCH_URL = "https://images-api.nasa.gov/search"
 HTTP_TIMEOUT = 25
-USER_AGENT = "RC-Astro-Siril-Official-NASA-Gaia-Benchmark/1.0 (Astropy; Scientific Research)"
+USER_AGENT = "SC-Astro-Siril-Official-NASA-Gaia-Benchmark/1.0 (Astropy; Scientific Research)"
 
 # Strictly held-out sky target groups (~25% of every collection, zero sky overlap with train!)
 HELD_OUT_TEST_GROUPS = {

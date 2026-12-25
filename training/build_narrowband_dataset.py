@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Astro FITS & Narrowband Dataset Builder for RC Astro Narrowband Suite (Siril 1.4.6).
+Astro FITS & Narrowband Dataset Builder for SC Astro Narrowband Suite (Siril 1.4.6).
 
 Responsibilities:
 1. Parse real Siril 1.4.6 astronomical catalogs (stars.csv, sh2.csv, ngc.csv, ldn.csv)
@@ -655,7 +655,7 @@ def download_real_fits() -> List[dict]:
     RAW_FITS_DIR.mkdir(parents=True, exist_ok=True)
     session = requests.Session()
     session.headers.update(
-        {"User-Agent": "RC-Astro-Siril-Narrowband-DatasetBuilder/1.0 (Astropy)"}
+        {"User-Agent": "SC-Astro-Siril-Narrowband-DatasetBuilder/1.0 (Astropy)"}
     )
 
     downloaded_records: List[dict] = []
@@ -1482,12 +1482,12 @@ def build_moffat_psf_kernel(
 
     if abs(coma_strength) > 1e-5:
         cc, sc = math.cos(coma_angle), math.sin(coma_angle)
-        rc_par = xx * cc + yy * sc
-        rc_perp = -xx * sc + yy * cc
+        rot_par = xx * cc + yy * sc
+        rot_perp = -xx * sc + yy * cc
         # Classic 3rd-order Seidel comatic flare fanning outward along coma_angle
-        flare_scale = 1.0 + coma_strength * np.clip(rc_par / max(fwhm_major, 1.5), -0.35, 2.2)
-        u_eff = (rc_par - 0.35 * coma_strength * (rc_perp ** 2) / max(fwhm_major, 1.5)) / np.maximum(flare_scale, 0.55)
-        v_eff = rc_perp / np.maximum(0.85 + 0.15 * flare_scale, 0.55)
+        flare_scale = 1.0 + coma_strength * np.clip(rot_par / max(fwhm_major, 1.5), -0.35, 2.2)
+        u_eff = (rot_par - 0.35 * coma_strength * (rot_perp ** 2) / max(fwhm_major, 1.5)) / np.maximum(flare_scale, 0.55)
+        v_eff = rot_perp / np.maximum(0.85 + 0.15 * flare_scale, 0.55)
         # Blend rotated tracking ellipse with comatic coordinates
         r2 = 0.55 * ((u / alpha_maj) ** 2 + (v / alpha_min) ** 2) + 0.45 * (
             (u_eff / alpha_maj) ** 2 + (v_eff / alpha_min) ** 2
@@ -2278,7 +2278,7 @@ def verify_all_outputs() -> None:
 def main() -> None:
     t0 = time.time()
     print("=" * 76)
-    print("RC Astro Narrowband Suite — Real FITS & ASI294MM Dataset Builder")
+    print("SC Astro Narrowband Suite — Real FITS & ASI294MM Dataset Builder")
     print(f"Temp/Cache Dir : {TMP_DIR}")
     print(f"Datasets Dir   : {DATASETS_DIR}")
     print("=" * 76)

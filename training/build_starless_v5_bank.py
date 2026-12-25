@@ -8,11 +8,11 @@ Combines 3 strictly zero-leakage, zero-star-stump `384x384` starless patch pools
       (`IRIS 100`, `IRIS 60`, `AKARI WIDE-S 90um`, `AKARI WIDE-L 140um`, `Planck 857 GHz`,
       `Herschel SPIRE 250um`, and point-source-verified `WISE 22um / 12um` PDR ridges), with
       gentle 1.5-sigma point-outlier despiking.
-  (B) Genuine Starless `after` FITS from `E:\myAstraAddon\datasets\rc_astro_paired_fits\starx\*_rc_after.fits`
-      (strictly respecting `manifest_rc_astro_pairs.json` `train` vs `val`, excluding `test`!)
+  (B) Genuine Starless `after` FITS from `E:\myAstraAddon\datasets\ref_paired_fits\starx\*_ref_after.fits`
+      (strictly respecting `manifest_ref_pairs.json` `train` vs `val`, excluding `test`!)
       + `nekitmm/starnet` `train_starless/2_s.tif` (`R, G, B`) & `rgb_test5.tif_starless.tif` (`R, G, B`).
   (C) Deeply Star-Cleansed Real Multi-Wavelength (`R, G, B, Ha, OIII, SII, Lum`) Nebula & Galaxy FITS
-      from `community_amateur_fits\masters\`, `nebulae_60\`, `official_nasa_gaia\`, and `rc_scale\`,
+      from `community_amateur_fits\masters\`, `nebulae_60\`, `official_nasa_gaia\`, and `wide_scale\`,
       processed through the v5 **Multi-Scale Radial Star-Skirt Stripper + Smooth Masked Multi-Grid
       Diffusion Healer**:
         - Detects all point-like / Moffat stellar peaks across 3 scales (`sigma = 1.2, 2.5, 5.5`)
@@ -27,8 +27,8 @@ Combines 3 strictly zero-leakage, zero-star-stump `384x384` starless patch pools
           with sharp radially-symmetric point spikes `> 2.8 * local_sigma` or over-inpainted star clouds).
 
 Also packages genuine `384x384` starry->starless paired tiles:
-  - `paired_train_in`, `paired_train_out`, `paired_train_fcode` (RC Astro SXT `train` + StarNet `2_s.tif` `R,G,B`)
-  - `paired_val_in`, `paired_val_out`, `paired_val_fcode` (RC Astro SXT `val`)
+  - `paired_train_in`, `paired_train_out`, `paired_train_fcode` (Reference Paired SXT `train` + StarNet `2_s.tif` `R,G,B`)
+  - `paired_val_in`, `paired_val_out`, `paired_val_fcode` (Reference Paired SXT `val`)
 
 Strict Zero-Leakage Holdout Enforcement:
   - Zero C: temp/cache writes (`TEMP`, `TMP`, `ASTROPY_CACHE_DIR` -> `E:\myAstraAddon\.tmp`).
@@ -1066,16 +1066,16 @@ def main() -> None:
                 audit_totals["source_A_pure_far_ir_dust"]["rej_stump"] += 1
 
     # =========================================================================
-    # SOURCE (B) + PAIRED TILES: Genuine RC Astro SXT + nekitmm/starnet TIFs
+    # SOURCE (B) + PAIRED TILES: Genuine Reference Paired SXT + nekitmm/starnet TIFs
     # =========================================================================
-    rc_manifest_path = DS_DIR / "rc_astro_paired_fits" / "manifest_rc_astro_pairs.json"
-    rc_man = json.loads(rc_manifest_path.read_text(encoding="utf-8"))
-    sxt_entries = [p for p in rc_man.get("pairs", []) if p.get("tool") == "starx"]
+    ref_manifest_path = DS_DIR / "ref_paired_fits" / "manifest_ref_pairs.json"
+    ref_man = json.loads(ref_manifest_path.read_text(encoding="utf-8"))
+    sxt_entries = [p for p in ref_man.get("pairs", []) if p.get("tool") == "starx"]
 
     paired_tr_in, paired_tr_out, paired_tr_fcode, paired_tr_w = [], [], [], []
     paired_va_in, paired_va_out, paired_va_fcode, paired_va_w = [], [], [], []
 
-    print(f"[Source B & Paired] Processing {len(sxt_entries)} RC Astro SXT pairs + StarNet reference TIFs...", flush=True)
+    print(f"[Source B & Paired] Processing {len(sxt_entries)} Reference Paired SXT pairs + StarNet reference TIFs...", flush=True)
     for entry in sxt_entries:
         sp = str(entry.get("split", "")).lower()
         tid = str(entry.get("canonical_target_id", "unknown"))
@@ -1086,7 +1086,7 @@ def main() -> None:
 
         is_ho, ho_reason = is_holdout_target(f"{tid}_{af_path.stem}", None, sp)
         if is_ho or sp == "test":
-            holdout_exclusions.append({"file": af_path.name, "reason": ho_reason or "rc_sxt_test_split"})
+            holdout_exclusions.append({"file": af_path.name, "reason": ho_reason or "ref_sxt_test_split"})
             continue
 
         b_planes, _ = load_fits_planes_and_header(bf_path)
@@ -1099,7 +1099,7 @@ def main() -> None:
             continue
 
         band, fcode = channel_str_to_fcode(str(entry.get("filter", "")), hint_name=af_path.stem)
-        is_official = str(entry.get("tool_origin", "")) == "rc_sxt_official"
+        is_official = str(entry.get("tool_origin", "")) == "ref_sxt_verified"
         w_pair = 1.5 if is_official else 1.0
 
         # 1. Paired starry->starless 384x384 tiles
@@ -1252,7 +1252,7 @@ def main() -> None:
                 sp_final = "train"
             else:
                 sp_final = assign_train_or_val_split(tkey_norm, hint, msp)
-                # Also promote ~12% of rc_scale / nebulae_60 targets deterministically to val for rich diversity
+                # Also promote ~12% of wide_scale / nebulae_60 targets deterministically to val for rich diversity
                 if sp_final == "train" and msp == "train" and "masters" not in str(directory):
                     hv = int(hashlib.md5(tkey_norm.encode("utf-8")).hexdigest()[:8], 16)
                     if hv % 10 == 0:
@@ -1349,17 +1349,17 @@ def main() -> None:
                     }
                 )
 
-    # 4. rc_scale (curated top diverse multi-band frames per collection so build finishes in <60s on GPU!)
-    _enqueue_collection(DS_DIR / "rc_scale" / "sharpless_hii", "manifest_sharpless.json", False, 5, 4)
-    _enqueue_collection(DS_DIR / "rc_scale" / "galaxies_clusters", "manifest_galaxies.json", True, 3, 3)
-    _enqueue_collection(DS_DIR / "rc_scale" / "tough_cases", "manifest_tough_cases.json", False, 5, 4)
-    _enqueue_collection(DS_DIR / "rc_scale" / "nasa_space_expanded", "manifest_nasa_expanded.json", False, 4, 4)
+    # 4. wide_scale (curated top diverse multi-band frames per collection so build finishes in <60s on GPU!)
+    _enqueue_collection(DS_DIR / "wide_scale" / "sharpless_hii", "manifest_sharpless.json", False, 5, 4)
+    _enqueue_collection(DS_DIR / "wide_scale" / "galaxies_clusters", "manifest_galaxies.json", True, 3, 3)
+    _enqueue_collection(DS_DIR / "wide_scale" / "tough_cases", "manifest_tough_cases.json", False, 5, 4)
+    _enqueue_collection(DS_DIR / "wide_scale" / "nasa_space_expanded", "manifest_nasa_expanded.json", False, 4, 4)
 
-    # Cap total Source C rc_scale train jobs to 220 well-distributed frames (preserving 100% of val + amateur masters + HST/JWST + nebulae_60)
-    priority_jobs = [jb for jb in jobs_c if jb["split"] == "val" or "rc_scale" not in str(jb["path"])]
-    rc_train_jobs = [jb for jb in jobs_c if jb["split"] != "val" and "rc_scale" in str(jb["path"])]
-    stride_rc = max(1, len(rc_train_jobs) // 220)
-    jobs_c = priority_jobs + rc_train_jobs[::stride_rc][:220]
+    # Cap total Source C wide_scale train jobs to 220 well-distributed frames (preserving 100% of val + amateur masters + HST/JWST + nebulae_60)
+    priority_jobs = [jb for jb in jobs_c if jb["split"] == "val" or "wide_scale" not in str(jb["path"])]
+    ws_train_jobs = [jb for jb in jobs_c if jb["split"] != "val" and "wide_scale" in str(jb["path"])]
+    stride_ws = max(1, len(ws_train_jobs) // 220)
+    jobs_c = priority_jobs + ws_train_jobs[::stride_ws][:220]
 
     # Enforce strict train vs val target disjointness across all enqueued Source C jobs before running
     for jb in jobs_c:

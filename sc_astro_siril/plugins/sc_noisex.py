@@ -90,7 +90,7 @@ try:
         get_models_dir,
         run_noisex,
     )
-    _RC_IMPORT_ERROR: Optional[Exception] = None
+    _SC_IMPORT_ERROR: Optional[Exception] = None
 except Exception as _exc:
     FITSContext = Any  # type: ignore
     NoiseXParams = None  # type: ignore
@@ -98,7 +98,7 @@ except Exception as _exc:
     get_device_info = None  # type: ignore
     get_models_dir = None  # type: ignore
     run_noisex = None  # type: ignore
-    _RC_IMPORT_ERROR = _exc
+    _SC_IMPORT_ERROR = _exc
 
 VERSION = "1.0.0"
 UNDO_LABEL = "SC NoiseXTerminator NB"  # <= 70 bytes required by sirilpy
@@ -232,10 +232,10 @@ NOISEX_CHANNEL_REFERENCE_GUIDE: List[Tuple[str, str, str, str, str, str, str]] =
 CUSTOM_PRESET_LABEL = "自定义参数 (Custom Parameters)"
 
 
-def _require_rc_backend() -> None:
-    if _RC_IMPORT_ERROR is not None or NoiseXParams is None or run_noisex is None:
+def _require_sc_backend() -> None:
+    if _SC_IMPORT_ERROR is not None or NoiseXParams is None or run_noisex is None:
         raise RuntimeError(
-            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_RC_IMPORT_ERROR}"
+            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_SC_IMPORT_ERROR}"
         )
 
 
@@ -727,7 +727,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def params_from_cli_args(args: argparse.Namespace) -> "NoiseXParams":
-    _require_rc_backend()
+    _require_sc_backend()
     params = NoiseXParams(adaptive=True)
     if args.preset:
         matched = resolve_noisex_preset(args.preset)
@@ -779,7 +779,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
 
 
 def run_standalone_cli(args: argparse.Namespace) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     if not args.input or not args.output:
         print(
             "Error: Standalone FITS CLI requires both --input <in.fit> and --output <out.fit>.",
@@ -820,7 +820,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
 
 
 def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     if not siril.is_image_loaded():
         siril.log(
             "[SC NoiseXTerminator] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
@@ -1185,7 +1185,7 @@ def get_qt_Exports() -> Dict[str, Any]:
             return disp
 
         def get_params(self) -> "NoiseXParams":
-            _require_rc_backend()
+            _require_sc_backend()
             return NoiseXParams(
                 adaptive=True,
                 denoise=self.row_denoise.value(),
@@ -1592,7 +1592,7 @@ def launch_siril_gui(
     standalone_fits_path: Optional[str] = None,
     lang: Optional[str] = None,
 ) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     from sc_astro_siril.studio_ui import launch_nebula_glass_studio
 
     return launch_nebula_glass_studio(

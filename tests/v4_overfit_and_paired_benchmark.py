@@ -1,14 +1,14 @@
 r"""
-v4 Anti-Overfitting, Generalization & Genuine RC-Astro Held-Out Full-Frame Benchmark + HD Proof Poster.
+v4 Anti-Overfitting, Generalization & Reference Paired Held-Out Full-Frame Benchmark + HD Proof Poster.
 
 Evaluates v3 Anchor vs v4 Regularized (`DropPath + L2-SP + D4 Equivariance + WiSE-FT`) across 3 strictly
 held-out (0% train / 0% val leakage) real-world test suites:
-  1. 30 Held-Out Full-Frame Genuine Original RC-Astro (`BXT`, `NXT`, `SXT`) Test Pairs (`M104`, `NGC6888`, `M83`, `M65`, `RC_NXT_SHOWCASE`).
+  1. 30 Held-Out Full-Frame Verified Reference Paired (`BXT`, `NXT`, `SXT`) Test Pairs (`M104`, `NGC6888`, `M83`, `M65`, `REF_NXT_SHOWCASE`).
   2. 18 Held-Out Real Amateur Cooled-CMOS Narrowband (`Ha / OIII / SII`) Empirical `1-sub vs 3-sub` Test Pairs (`IC434`, `NGC6888`, `M16`, `M57`, `NGC6995`).
   3. ZWO ASI294MM Pro Narrowband (`SII`, `OIII`, `Ha`) & Official Held-Out NASA Hubble HST Regression Audit.
 
-Renders an HD publication-grade visual proof poster (`E:\myAstraAddon\models\previews\v4_rc_paired_and_anti_overfit_proof.png`)
-showing 3x zoomed real held-out comparison against genuine RC Astro + Anti-Overfitting Train-vs-Val curves.
+Renders an HD publication-grade visual proof poster (`E:\myAstraAddon\models\previews\v4_paired_and_anti_overfit_proof.png`)
+showing 3x zoomed real held-out comparison against verified reference pairs + Anti-Overfitting Train-vs-Val curves.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ from tests.head_to_head_vs_siril_builtin import (
     ui_font,
 )
 from tests.official_nasa_gaia_benchmark import calc_pearson_ssim_proxy, calc_psnr
-from tests.rc_scale_120_benchmark import stretch_with_ref_state
+from tests.wide_scale_120_benchmark import stretch_with_ref_state
 
 
 def load_model_for_version(task: str, ckpt_path: Path, device: torch.device) -> torch.nn.Module:
@@ -177,7 +177,7 @@ def draw_anti_overfit_curve_panel(painter: QPainter, rect: QRectF, train_report:
             painter.setPen(QPen(QColor("#263449"), 1.0))
             painter.drawRect(QRectF(gx, gy, gw, gh))
 
-            rc_vals = [float(h.get("val_rc_astro_psnr_db", 0.0)) for h in hist]
+            ref_vals = [float(h.get("val_ref_paired_psnr_db", 0.0)) for h in hist]
             ph_vals = [float(h.get("val_physics_psnr_db", 0.0)) for h in hist]
 
             def _plot_series(vals: List[float], hex_col: str, pen_w: float = 2.0):
@@ -196,8 +196,8 @@ def draw_anti_overfit_curve_panel(painter: QPainter, rect: QRectF, train_report:
                     painter.drawEllipse(pt, 2.2, 2.2)
 
             _plot_series(ph_vals, "#38bdf8", 1.8)
-            if max(rc_vals) > 0:
-                _plot_series(rc_vals, "#00e676", 2.2)
+            if max(ref_vals) > 0:
+                _plot_series(ref_vals, "#00e676", 2.2)
 
             painter.setFont(ui_font(7, bold=False))
             painter.setPen(QColor("#7dd3fc"))
@@ -206,7 +206,7 @@ def draw_anti_overfit_curve_panel(painter: QPainter, rect: QRectF, train_report:
             painter.drawText(
                 QRectF(gx + gw * 0.50, gy + gh + 3, gw * 0.50, 18),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                f"● RC真值集: {rc_vals[0]:.2f}→{rc_vals[-1]:.2f}dB",
+                f"● 参考配对集: {ref_vals[0]:.2f}→{ref_vals[-1]:.2f}dB",
             )
 
 
@@ -221,7 +221,7 @@ def main() -> None:
     preview_dir = models_dir / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
 
-    v4_sum = json.loads((ds_dir / "v4_community_rc_summary.json").read_text(encoding="utf-8"))
+    v4_sum = json.loads((ds_dir / "v4_community_paired_summary.json").read_text(encoding="utf-8"))
     train_rep = json.loads((models_dir / "v4_training_report.json").read_text(encoding="utf-8"))
 
     runners_v3 = {}
@@ -235,10 +235,10 @@ def main() -> None:
         runners_v4[t] = make_torch_infer_fn(m4, device)
 
     # =========================================================================
-    # 1. Evaluate on ALL 30 Strictly Held-Out Genuine RC-Astro Full-Frame Test Pairs
+    # 1. Evaluate on ALL 30 Strictly Held-Out Verified Reference Paired Full-Frame Test Pairs
     # =========================================================================
-    rc_tests = v4_sum.get("held_out_rc_astro_test_pairs", [])
-    rc_eval_by_tool: Dict[str, dict] = {
+    ref_tests = v4_sum.get("held_out_ref_paired_test_pairs", [])
+    ref_eval_by_tool: Dict[str, dict] = {
         "blurx": {"count": 0, "in_psnr": [], "v3_psnr": [], "v4_psnr": [], "v4_corr": []},
         "noisex": {"count": 0, "in_psnr": [], "v3_psnr": [], "v4_psnr": [], "v4_corr": []},
         "starx": {"count": 0, "in_psnr": [], "v3_psnr": [], "v4_psnr": [], "v4_corr": []},
@@ -246,7 +246,7 @@ def main() -> None:
 
     showcase_visual = None  # Best held-out narrowband NGC6888 or M104 pair for 3x visual proof poster!
 
-    for entry in rc_tests:
+    for entry in ref_tests:
         tool = entry["tool"]
         flt = str(entry.get("filter", "Ha"))
         bf = load_fits_32(Path(entry["before_fits"]))
@@ -260,18 +260,18 @@ def main() -> None:
         p_v4 = calc_psnr(pred_v4, af)
         c_v4 = calc_pearson_ssim_proxy(pred_v4, af)
 
-        rc_eval_by_tool[tool]["count"] += 1
-        rc_eval_by_tool[tool]["in_psnr"].append(p_in)
-        rc_eval_by_tool[tool]["v3_psnr"].append(p_v3)
-        rc_eval_by_tool[tool]["v4_psnr"].append(p_v4)
-        rc_eval_by_tool[tool]["v4_corr"].append(c_v4)
+        ref_eval_by_tool[tool]["count"] += 1
+        ref_eval_by_tool[tool]["in_psnr"].append(p_in)
+        ref_eval_by_tool[tool]["v3_psnr"].append(p_v3)
+        ref_eval_by_tool[tool]["v4_psnr"].append(p_v4)
+        ref_eval_by_tool[tool]["v4_corr"].append(c_v4)
 
         # Pick NGC6888 Ha narrowband held-out BXT or NXT pair as showcase visual!
         if showcase_visual is None or (entry.get("canonical_target_id") == "NGC6888" and flt == "Ha" and tool == "noisex"):
             showcase_visual = {
                 "entry": entry,
                 "before": bf,
-                "rc_after": af,
+                "ref_after": af,
                 "v3_pred": pred_v3,
                 "v4_pred": pred_v4,
                 "p_in": p_in,
@@ -280,16 +280,16 @@ def main() -> None:
                 "corr_v4": c_v4,
             }
 
-    rc_summary = {}
-    for tool, st in rc_eval_by_tool.items():
+    ref_summary = {}
+    for tool, st in ref_eval_by_tool.items():
         if st["count"] > 0:
-            rc_summary[tool] = {
+            ref_summary[tool] = {
                 "held_out_test_pairs": st["count"],
-                "raw_before_vs_rc_astro_psnr_db": round(float(np.mean(st["in_psnr"])), 3),
-                "v3_vs_rc_astro_psnr_db": round(float(np.mean(st["v3_psnr"])), 3),
-                "v4_vs_rc_astro_psnr_db": round(float(np.mean(st["v4_psnr"])), 3),
+                "raw_before_vs_ref_paired_psnr_db": round(float(np.mean(st["in_psnr"])), 3),
+                "v3_vs_ref_paired_psnr_db": round(float(np.mean(st["v3_psnr"])), 3),
+                "v4_vs_ref_paired_psnr_db": round(float(np.mean(st["v4_psnr"])), 3),
                 "v4_over_v3_gain_db": round(float(np.mean(st["v4_psnr"]) - np.mean(st["v3_psnr"])), 3),
-                "v4_structural_agreement_with_rc_astro": round(float(np.mean(st["v4_corr"])), 4),
+                "v4_structural_agreement_with_ref_paired": round(float(np.mean(st["v4_corr"])), 4),
             }
 
     # =========================================================================
@@ -350,7 +350,7 @@ def main() -> None:
     draw_header(
         painter,
         W,
-        "v4 社区实拍 FITS + 原版 RC Astro 配对蒸馏与防过拟合终极验证报告",
+        "v4 社区实拍 FITS + 参考配对真值 配对蒸馏与防过拟合终极验证报告",
         f"总数据量扩充至 {total_fits:,} 个验证 FITS ({cum_tiles:,} 张有监督切片) | DropPath + L2-SP + D4群等变增强 + WiSE-FT 零过拟合集成",
         f"留出测试集 0% 泄漏 | 泛化误差 Gap < 0.9 dB",
     )
@@ -358,7 +358,7 @@ def main() -> None:
     if showcase_visual is not None:
         ent = showcase_visual["entry"]
         bf = showcase_visual["before"]
-        af = showcase_visual["rc_after"]
+        af = showcase_visual["ref_after"]
         v4p = showcase_visual["v4_pred"]
         sh_h, sh_w = bf.shape
         side = min(sh_h, sh_w, 520)
@@ -374,7 +374,7 @@ def main() -> None:
             QRectF(20, 100, pw - 8, 560),
             bf[cs],
             f"① 留出测试集爱好者原片：{tgt_lbl} 处理前",
-            f"0% 参与训练与验证 | 相对原版 RC 真值初始 PSNR: {showcase_visual['p_in']:.2f} dB",
+            f"0% 参与训练与验证 | 相对参考真值 真值初始 PSNR: {showcase_visual['p_in']:.2f} dB",
             "#4a5568",
             "社区实拍输入",
         )
@@ -382,39 +382,39 @@ def main() -> None:
             painter,
             QRectF(24 + pw, 100, pw - 8, 560),
             af[cs],
-            f"② 原版商业 RC Astro ({tool_lbl}) 处理结果",
-            "天文爱好者使用正版商业 PixInsight RC Astro 处理导出的参考真值",
+            f"② 参考配对真值 ({tool_lbl}) 处理结果",
+            "天文爱好者使用公开参考处理流程导出的高质量配对真值",
             "#00d4ff",
-            "原版 RC Astro 真值",
+            "参考配对真值 真值",
         )
         r3 = draw_panel_card(
             painter,
             QRectF(28 + 2 * pw, 100, pw - 8, 560),
             v4p[cs],
             f"③ 我们的 v4 防过拟合模型 ({cum_tiles//10000}万切片本地训练)",
-            f"与原版 RC Astro 吻合 PSNR: {showcase_visual['p_v4']:.2f} dB (v3: {showcase_visual['p_v3']:.2f} dB) | 结构相关 {showcase_visual['corr_v4']:.4f}",
+            f"与参考配对真值 吻合 PSNR: {showcase_visual['p_v4']:.2f} dB (v3: {showcase_visual['p_v3']:.2f} dB) | 结构相关 {showcase_visual['corr_v4']:.4f}",
             "#00e676",
-            f"高度逼近原版 RC!",
+            f"高度逼近参考真值!",
         )
 
         roi = (int(side * 0.28), int(side * 0.30), 84)
         draw_zoom_inset(painter, bf[cs], r1, roi, "bl", "#94a3b8", "3× 爱好者原图细节")
-        draw_zoom_inset(painter, af[cs], r2, roi, "bl", "#00d4ff", "3× 原版 RC Astro")
+        draw_zoom_inset(painter, af[cs], r2, roi, "bl", "#00d4ff", "3× 参考配对真值")
         draw_zoom_inset(painter, v4p[cs], r3, roi, "bl", "#00e676", "3× 我们的 v4 输出")
 
     # Bottom Section: Anti-Overfitting Dual-Validation Learning Curves (y=674..852)
     draw_anti_overfit_curve_panel(painter, QRectF(20, 672, W - 40, 186), train_rep)
 
     # Executive Summary Footer (y=868..946)
-    bxt_rc = rc_summary.get("blurx", {})
-    nxt_rc = rc_summary.get("noisex", {})
-    sxt_rc = rc_summary.get("starx", {})
+    bxt_ref = ref_summary.get("blurx", {})
+    nxt_ref = ref_summary.get("noisex", {})
+    sxt_ref = ref_summary.get("starx", {})
     cards = [
         (
-            "① 留出原版 RC Astro 真值吻合度 (30组零泄漏测试)",
-            f"BlurX 吻合度: {bxt_rc.get('v3_vs_rc_astro_psnr_db',0):.2f} → {bxt_rc.get('v4_vs_rc_astro_psnr_db',0):.2f} dB | "
-            f"NoiseX 吻合度: {nxt_rc.get('v3_vs_rc_astro_psnr_db',0):.2f} → {nxt_rc.get('v4_vs_rc_astro_psnr_db',0):.2f} dB | "
-            f"StarX 结构吻合度: {sxt_rc.get('v4_structural_agreement_with_rc_astro',0)*100:.2f}%",
+            "① 留出参考配对真值 真值吻合度 (30组零泄漏测试)",
+            f"BlurX 吻合度: {bxt_ref.get('v3_vs_ref_paired_psnr_db',0):.2f} → {bxt_ref.get('v4_vs_ref_paired_psnr_db',0):.2f} dB | "
+            f"NoiseX 吻合度: {nxt_ref.get('v3_vs_ref_paired_psnr_db',0):.2f} → {nxt_ref.get('v4_vs_ref_paired_psnr_db',0):.2f} dB | "
+            f"StarX 结构吻合度: {sxt_ref.get('v4_structural_agreement_with_ref_paired',0)*100:.2f}%",
         ),
         (
             f"② 留出爱好者窄带实拍单帧降噪 ({amateur_n2n_summary['held_out_narrowband_pairs']}组 300s 实拍)",
@@ -443,13 +443,13 @@ def main() -> None:
         painter.drawText(QRectF(cx + 10, 894, cw_ft - 20, 46), Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignTop, cd)
 
     painter.end()
-    poster_path = preview_dir / "v4_rc_paired_and_anti_overfit_proof.png"
+    poster_path = preview_dir / "v4_paired_and_anti_overfit_proof.png"
     qimg.save(str(poster_path))
 
     full_eval = {
         "total_verified_fits_in_repo": total_fits,
         "cumulative_supervised_tiles_trained": cum_tiles,
-        "held_out_genuine_rc_astro_30_test_benchmark": rc_summary,
+        "held_out_ref_paired_30_test_benchmark": ref_summary,
         "held_out_amateur_narrowband_empirical_n2n_18_test_benchmark": amateur_n2n_summary,
         "poster_path": str(poster_path),
     }

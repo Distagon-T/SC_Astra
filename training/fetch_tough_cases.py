@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 r"""
-RC-Scale Tough Cases (140 Distinct Crowded Star Fields, Globular/Open Clusters,
+Wide-Scale Tough Cases (140 Distinct Crowded Star Fields, Globular/Open Clusters,
 Bright Beacon Star Halos, Camera-Lens Wide-Field & LDN/Reflection Dark Dust)
 + 40 Co-Registered Official ESA Gaia DR3 flux-G FITS Downloader.
 
 Exclusive outputs:
-  - E:\myAstraAddon\datasets\rc_scale\tough_cases\<id>_obs.fits     (140 files, 384x384 float32 TAN ICRS)
-  - E:\myAstraAddon\datasets\rc_scale\tough_cases\<id>_gaia_g.fits  (40 files, 384x384 float32 TAN ICRS)
-  - E:\myAstraAddon\datasets\rc_scale\tough_cases\manifest_tough_cases.json
+  - E:\myAstraAddon\datasets\wide_scale\tough_cases\<id>_obs.fits     (140 files, 384x384 float32 TAN ICRS)
+  - E:\myAstraAddon\datasets\wide_scale\tough_cases\<id>_gaia_g.fits  (40 files, 384x384 float32 TAN ICRS)
+  - E:\myAstraAddon\datasets\wide_scale\tough_cases\manifest_tough_cases.json
 
 Parses Siril's installed astronomical catalogues:
   - C:\Program Files\Siril\share\siril\catalogue\messier.csv
@@ -70,7 +70,7 @@ from scipy import ndimage
 
 
 SIRIL_CAT_DIR = Path(r"C:\Program Files\Siril\share\siril\catalogue")
-OUT_DIR = ROOT_DIR / "datasets" / "rc_scale" / "tough_cases"
+OUT_DIR = ROOT_DIR / "datasets" / "wide_scale" / "tough_cases"
 MANIFEST_PATH = OUT_DIR / "manifest_tough_cases.json"
 
 IMAGE_SIZE = 384
@@ -82,7 +82,7 @@ CDS_HIPS2FITS_ENDPOINTS = [
     "https://alaskybis.cds.unistra.fr/hips-image-services/hips2fits",
 ]
 NASA_SKYVIEW_ENDPOINT = "https://skyview.gsfc.nasa.gov/current/cgi/runquery.pl"
-USER_AGENT = "RC-Scale-ToughCases-Downloader/1.0 (Astropy; Research)"
+USER_AGENT = "Wide-Scale-ToughCases-Downloader/1.0 (Astropy; Research)"
 
 _thread_local = threading.local()
 _print_lock = threading.Lock()
@@ -946,7 +946,7 @@ def main() -> int:
     t_start = time.perf_counter()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    log("=== Subagent R3: RC-Scale Tough Cases (140 Targets + 40 Gaia DR3 flux-G) Downloader ===")
+    log("=== Subagent R3: Wide-Scale Tough Cases (140 Targets + 40 Gaia DR3 flux-G) Downloader ===")
     log(f"Siril catalogues : {SIRIL_CAT_DIR}")
     log(f"Output directory : {OUT_DIR}")
     log(f"Temp/Cache dir   : {TMP_DIR}")
@@ -1022,9 +1022,9 @@ def main() -> int:
     elapsed_s = round(time.perf_counter() - t_start, 2)
 
     manifest = {
-        "dataset": "rc_scale_tough_cases",
+        "dataset": "wide_scale_tough_cases",
         "description": (
-            "140 RC-Scale Tough-Case Celestial Targets (Crowded Star Clusters, Bright Beacon Star Halos, "
+            "140 Wide-Scale Tough-Case Celestial Targets (Crowded Star Clusters, Bright Beacon Star Halos, "
             "Camera-Lens Wide-Field Milky Way Clouds & LDN/Reflection Dark Dust) + 40 Co-Registered "
             "Official ESA Gaia DR3 flux-G FITS Maps (384x384 float32 TAN ICRS)"
         ),
@@ -1057,7 +1057,7 @@ def main() -> int:
 
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    log("\n=== RC-SCALE TOUGH CASES FINAL AUDIT ===")
+    log("\n=== WIDE-SCALE TOUGH CASES FINAL AUDIT ===")
     log(json.dumps(manifest["summary"], indent=2))
     log(f"Manifest written to: {MANIFEST_PATH}")
 

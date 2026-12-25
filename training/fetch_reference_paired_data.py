@@ -1,20 +1,18 @@
 r"""
-Genuine RC Astro Paired FITS Distillation Dataset Builder.
+Community Reference Paired FITS Distillation Dataset Builder.
 
 Fetches, verifies, sub-pixel registers, and photometrically tone-calibrates
-genuine Before/After RC Astro (`BlurXTerminator`, `NoiseXTerminator`,
-`StarXTerminator`) astronomical image pairs from:
-  1. Official Russell Croman (`https://www.rc-astro.com`) benchmark releases
-     (BXT AI4, BXT ML5, Drizzle+BXT, NXT, NXT 2 AI3, SXT).
-  2. Community step-by-step monochrome narrowband (`Ha`, `OIII`, `SII`) & `LRGB`
+Before/After deep-sky processing pairs (`blurx`, `noisex`, `starx`) from:
+  1. Community step-by-step monochrome narrowband (`Ha`, `OIII`, `SII`) & `LRGB`
      processing sequences (`https://chaoticnebula.com/wp-json/wp/v2/posts`
      and `https://urbanastrophotography.com`).
+  2. Optional local user-supplied paired manifest JSON via `--extra-manifest`.
 
 Outputs verified 32-bit float `.fits` pairs (`<pair_id>_before.fits` and
-`<pair_id>_rc_after.fits`) in:
-  `E:\myAstraAddon\datasets\rc_astro_paired_fits\{blurx,noisex,starx}\`
+`<pair_id>_ref_after.fits`) in:
+  `E:\myAstraAddon\datasets\ref_paired_fits\{blurx,noisex,starx}\`
 plus full provenance & split manifest:
-  `E:\myAstraAddon\datasets\rc_astro_paired_fits\manifest_rc_astro_pairs.json`
+  `E:\myAstraAddon\datasets\ref_paired_fits\manifest_ref_pairs.json`
 """
 
 from __future__ import annotations
@@ -50,8 +48,8 @@ from scipy.ndimage import gaussian_filter, grey_opening, maximum_filter, shift a
 
 TMP_DIR = ROOT / ".tmp"
 HTTP_CACHE_DIR = TMP_DIR / "http_cache"
-OUT_ROOT = ROOT / "datasets" / "rc_astro_paired_fits"
-MANIFEST_PATH = OUT_ROOT / "manifest_rc_astro_pairs.json"
+OUT_ROOT = ROOT / "datasets" / "ref_paired_fits"
+MANIFEST_PATH = OUT_ROOT / "manifest_ref_pairs.json"
 
 HTTP_HEADERS = {
     "User-Agent": (
@@ -64,22 +62,22 @@ HTTP_HEADERS = {
 # Strict target-level split locks for v3 benchmark holdout targets & balanced val/test evaluation.
 # Every pair sharing a canonical_target_id MUST receive the exact same split across all tools & channels.
 VAL_TARGETS = {
-    "M95_M96",          # v3 holdout M95 + M96 + M95-M96 3-panel mosaic
-    "NGC2359",          # v3 holdout Thor's Helmet OIII
-    "NGC2175",          # v3 holdout Monkey Head narrowband Ha/OIII/SII/LUM
-    "SH2_136",          # Ghost Nebula validation holdout (blurx + noisex + starx)
-    "RC_FAINT_FUZZIES", # Official RC-Astro BlurXTerminator ML5 faint galaxies
-    "RC_NXT2_COLORSEP", # Official RC-Astro NoiseXTerminator 2 AI3 benchmark
+    "M95_M96",            # v3 holdout M95 + M96 + M95-M96 3-panel mosaic
+    "NGC2359",            # v3 holdout Thor's Helmet OIII
+    "NGC2175",            # v3 holdout Monkey Head narrowband Ha/OIII/SII/LUM
+    "SH2_136",            # Ghost Nebula validation holdout (blurx + noisex + starx)
+    "REF_FAINT_FUZZIES",  # Reference faint galaxies validation holdout
+    "REF_NXT2_COLORSEP",  # Reference color-separation denoise holdout
 }
 
 TEST_TARGETS = {
-    "NGC6888",          # v3 benchmark holdout Crescent Nebula (Ha, OIII, SII, LUM, RGB)
-    "M104",             # v3 benchmark holdout Sombrero Galaxy (Official RC-Astro BXT ML5)
-    "M16",              # v3 benchmark holdout Eagle Nebula Pillars of Creation
-    "M83",              # v3 NASA holdout Southern Pinwheel (Official RC-Astro BXT AI4 & ML5)
-    "M65",              # v3 holdout Leo Triplet Spiral M65 (Red, Green, Blue, LUM, RGB)
-    "NGC4725",          # v3 holdout Barred Spiral NGC 4725 (Red, Green, Blue, LUM)
-    "RC_NXT_SHOWCASE",  # Official RC-Astro NoiseXTerminator showcase
+    "NGC6888",            # v3 benchmark holdout Crescent Nebula (Ha, OIII, SII, LUM, RGB)
+    "M104",               # v3 benchmark holdout Sombrero Galaxy
+    "M16",                # v3 benchmark holdout Eagle Nebula Pillars of Creation
+    "M83",                # v3 NASA holdout Southern Pinwheel
+    "M65",                # v3 holdout Leo Triplet Spiral M65 (Red, Green, Blue, LUM, RGB)
+    "NGC4725",            # v3 holdout Barred Spiral NGC 4725 (Red, Green, Blue, LUM)
+    "REF_NXT_SHOWCASE",   # Reference denoise showcase holdout
 }
 
 
@@ -89,9 +87,9 @@ class CandidatePair:
     tool: str                  # "blurx" | "noisex" | "starx"
     canonical_target_id: str   # Strict anti-leakage target grouping key
     filter_name: str           # "Ha" | "OIII" | "SII" | "LUM" | "Red" | "Green" | "Blue" | "SHO" | "HOO" | "Broadband"
-    source: str                # "rc_astro_official" | "community_monochrome"
-    tool_origin: str           # e.g. "rc_bxt_ml5", "rc_bxt_ai4", "rc_nxt2_ai3", "rc_sxt_official", "community_bxt", "community_nxt", "community_starless"
-    origin_site: str           # "rc-astro.com" | "chaoticnebula.com" | "urbanastrophotography.com"
+    source: str                # "ref_verified" | "community_monochrome"
+    tool_origin: str           # e.g. "ref_bxt_verified", "ref_nxt_verified", "ref_sxt_verified", "community_bxt", "community_nxt", "community_starless"
+    origin_site: str           # e.g. "chaoticnebula.com" | "urbanastrophotography.com" | "local_manifest"
     before_url: str
     after_candidates: List[str]  # 1 or more candidate after URLs (e.g. non-STF vs -STF for NXT)
     extract_multi_planes: bool = False
@@ -195,7 +193,7 @@ def extract_2d_planes(
     Extract clean 2D (H, W) float32 planes:
       - If grayscale (`max(|R-G|) < 0.01` and `max(|G-B|) < 0.01`), return single 2D plane.
       - If true-color RGB, return luminance `0.299*R + 0.587*G + 0.114*B`, and for large
-        official RC-Astro benchmark images (`extract_multi=True`), also extract R (Ha/SII proxy)
+        multi-plane reference benchmark images (`extract_multi=True`), also extract R (Ha/SII proxy)
         and G (OIII proxy) 2D planes when color separation is genuine.
     Returns list of `(plane_suffix, filter_label, plane_before_2d, plane_after_2d)`.
     """
@@ -536,136 +534,27 @@ def calibrate_photometric_continuum(
     }
 
 
-def build_official_rc_astro_candidates() -> List[CandidatePair]:
-    """Official Russell Croman (`rc-astro.com`) Before/After benchmark pairs."""
+def load_extra_manifest_candidates(extra_manifest: Optional[Path] = None) -> List[CandidatePair]:
+    """Load optional user-supplied external reference pairs from a local JSON manifest."""
+    if extra_manifest is None or not extra_manifest.is_file():
+        return []
+    raw = json.loads(extra_manifest.read_text(encoding="utf-8"))
     cands: List[CandidatePair] = []
-
-    bxt_specs = [
-        ("rc_bxt_showcase", "RC_BXT_SHOWCASE", "Broadband", "rc_bxt_official",
-         "https://www.rc-astro.com/wp-content/uploads/2023/01/bxt_before.png",
-         "https://www.rc-astro.com/wp-content/uploads/2023/01/bxt_after.png"),
-        ("rc_bxt_drizzle_1x", "RC_DRIZZLE_BENCH", "Broadband", "rc_bxt_drizzle",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/1x_no_bxt.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/1x-1.jpg"),
-        ("rc_bxt_drizzle_2x", "RC_DRIZZLE_BENCH", "Broadband", "rc_bxt_drizzle",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/2x_no_bxt.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/2x.jpg"),
-        ("rc_bxt_ai4_iris2x", "NGC7023", "Broadband", "rc_bxt_ai4",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/iris_2x.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/iris_2x_ai4.webp"),
-        ("rc_bxt_ai4_m83stars", "M83", "Broadband", "rc_bxt_ai4",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/m83_stars.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/m83_stars_ai4.webp"),
-        ("rc_bxt_ai4_omega", "NGC5139", "Broadband", "rc_bxt_ai4",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/omega_centauri.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/omega_centauri_ai4.webp"),
-        ("rc_bxt_ai4_omega_crop", "NGC5139", "Broadband", "rc_bxt_ai4",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/omega_centauri_crop.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2023/12/omega_centauri_ai4_crop.webp"),
-        ("rc_bxt_ml5_brightstars", "RC_BRIGHT_STARS", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/bright-stars.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/bright-stars-ml5.jpg"),
-        ("rc_bxt_ml5_faintfuzzies", "RC_FAINT_FUZZIES", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/faint-fuzzies.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/faint-fuzzies-ml5.jpg"),
-        ("rc_bxt_ml5_lighthouse", "RC_LIGHTHOUSE", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/lighthouse.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/lighthouse-ml5.jpg"),
-        ("rc_bxt_ml5_m104", "M104", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/m104.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/m104-ml5.jpg"),
-        ("rc_bxt_ml5_m82", "M81_M82", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/m82.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/m82-ml5.jpg"),
-        ("rc_bxt_ml5_m83", "M83", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/m83.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/m83-ml5.jpg"),
-        ("rc_bxt_ml5_ngc1333", "NGC1333", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/ngc1333.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/ngc1333-ml5.jpg"),
-        ("rc_bxt_ml5_omega", "NGC5139", "Broadband", "rc_bxt_ml5",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/omega.jpg",
-         "https://www.rc-astro.com/wp-content/uploads/2026/08/ometa-bxt-ml5.jpg"),
-    ]
-    for pid, tid, filt, torig, u_b, u_a in bxt_specs:
+    for item in raw if isinstance(raw, list) else raw.get("pairs", []):
         cands.append(
             CandidatePair(
-                pair_base_id=pid,
-                tool="blurx",
-                canonical_target_id=tid,
-                filter_name=filt,
-                source="rc_astro_official",
-                tool_origin=torig,
-                origin_site="rc-astro.com",
-                before_url=u_b,
-                after_candidates=[u_a],
-                extract_multi_planes=True,
+                pair_base_id=str(item["pair_base_id"]),
+                tool=str(item["tool"]),
+                canonical_target_id=str(item["canonical_target_id"]),
+                filter_name=str(item.get("filter_name", "Broadband")),
+                source=str(item.get("source", "ref_verified")),
+                tool_origin=str(item.get("tool_origin", "ref_verified")),
+                origin_site=str(item.get("origin_site", "local_manifest")),
+                before_url=str(item["before_url"]),
+                after_candidates=[str(u) for u in item.get("after_candidates", [])],
+                extract_multi_planes=bool(item.get("extract_multi_planes", False)),
             )
         )
-
-    nxt_specs = [
-        ("rc_nxt_showcase", "RC_NXT_SHOWCASE", "Broadband", "rc_nxt_official",
-         "https://www.rc-astro.com/wp-content/uploads/2023/01/nxt_before_icon.png",
-         "https://www.rc-astro.com/wp-content/uploads/2023/01/nxt_after_icon.png"),
-        ("rc_nxt2_denoise_0p85", "RC_NXT2_BENCH", "Broadband", "rc_nxt2_ai3",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_original.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_denoise_0p85.webp"),
-        ("rc_nxt2_denoise_1p0", "RC_NXT2_BENCH", "Broadband", "rc_nxt2_ai3",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_original.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_denoise_1p0.webp"),
-        ("rc_nxt2_colorsep_int", "RC_NXT2_COLORSEP", "Broadband", "rc_nxt2_ai3",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_colorsep_original.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_colorsep_intensity.webp"),
-        ("rc_nxt2_colorsep_col", "RC_NXT2_COLORSEP", "Broadband", "rc_nxt2_ai3",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_colorsep_original.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_colorsep_color.webp"),
-        ("rc_nxt2_freq_hf", "RC_NXT2_FREQ", "Broadband", "rc_nxt2_ai3",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_freq_original.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_freq_hf_only.webp"),
-        ("rc_nxt2_freq_lf4", "RC_NXT2_FREQ", "Broadband", "rc_nxt2_ai3",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_freq_original.webp",
-         "https://www.rc-astro.com/wp-content/uploads/2025/01/nxt2_freq_lf_only_4pix.webp"),
-    ]
-    for pid, tid, filt, torig, u_b, u_a in nxt_specs:
-        cands.append(
-            CandidatePair(
-                pair_base_id=pid,
-                tool="noisex",
-                canonical_target_id=tid,
-                filter_name=filt,
-                source="rc_astro_official",
-                tool_origin=torig,
-                origin_site="rc-astro.com",
-                before_url=u_b,
-                after_candidates=[u_a],
-                extract_multi_planes=True,
-            )
-        )
-
-    sxt_specs = [
-        ("rc_sxt_showcase", "RC_SXT_SHOWCASE", "Broadband", "rc_sxt_official",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/sxt_before.png",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/sxt_after.png"),
-        ("rc_ss_candidate", "RC_SS_CANDIDATE", "Broadband", "rc_sxt_official",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/ss_before.png",
-         "https://www.rc-astro.com/wp-content/uploads/2023/04/ss_after.png"),
-    ]
-    for pid, tid, filt, torig, u_b, u_a in sxt_specs:
-        cands.append(
-            CandidatePair(
-                pair_base_id=pid,
-                tool="starx",
-                canonical_target_id=tid,
-                filter_name=filt,
-                source="rc_astro_official",
-                tool_origin=torig,
-                origin_site="rc-astro.com",
-                before_url=u_b,
-                after_candidates=[u_a],
-                extract_multi_planes=True,
-            )
-        )
-
     return cands
 
 
@@ -1014,7 +903,7 @@ def discover_community_candidates() -> List[CandidatePair]:
                     )
                 )
 
-    # UrbanAstrophotography verified RC-Astro pairs
+    # UrbanAstrophotography verified community reference pairs
     cands.append(
         CandidatePair(
             pair_base_id="ua_bxt_sh2_157_lobster_claw",
@@ -1051,17 +940,17 @@ def write_paired_fits(
     after_2d: np.ndarray,
     meta: dict,
 ) -> Tuple[Path, Path]:
-    """Write verified float32 [0, 1] `<pair_id>_before.fits` and `<pair_id>_rc_after.fits` with required headers."""
+    """Write verified float32 [0, 1] `<pair_id>_before.fits` and `<pair_id>_ref_after.fits` with required headers."""
     out_dir.mkdir(parents=True, exist_ok=True)
     b_path = out_dir / f"{pair_id}_before.fits"
-    a_path = out_dir / f"{pair_id}_rc_after.fits"
+    a_path = out_dir / f"{pair_id}_ref_after.fits"
 
-    for role, arr, fpath in (("BEFORE", before_2d, b_path), ("RC_AFTER", after_2d, a_path)):
+    for role, arr, fpath in (("BEFORE", before_2d, b_path), ("REF_AFTER", after_2d, a_path)):
         clean = np.clip(np.asarray(arr, dtype=np.float32), 0.0, 1.0)
         hdr = fits.Header()
         hdr["OBJECT"] = (str(meta["canonical_target_id"])[:68], "Canonical celestial target ID")
         hdr["FILTER"] = (str(meta["filter"])[:68], "Astronomical bandpass / channel")
-        hdr["RCTOOL"] = (str(meta["tool"])[:68], "RC Astro tool category")
+        hdr["PAIRTOOL"] = (str(meta["tool"])[:68], "Paired tool category")
         hdr["SOURCE"] = (str(meta["source"])[:68], "Dataset provenance category")
         hdr["SPLIT"] = (str(meta["split"])[:68], "Strict target-grouped split")
         hdr["PEARSONR"] = (round(float(meta["pearson_r"]), 6), "Verified Pearson r(before, calibrated_after)")
@@ -1272,13 +1161,13 @@ def verify_saved_dataset(accepted: List[dict]) -> dict:
     summary = {
         "total_verified_pairs": len(accepted),
         "by_tool": {"blurx": 0, "noisex": 0, "starx": 0},
-        "by_source": {"rc_astro_official": 0, "community_monochrome": 0},
+        "by_source": {"ref_verified": 0, "community_monochrome": 0},
         "by_split": {"train": 0, "val": 0, "test": 0},
         "by_tool_and_split": {
             t: {"train": 0, "val": 0, "test": 0} for t in ("blurx", "noisex", "starx")
         },
         "by_tool_and_source": {
-            t: {"rc_astro_official": 0, "community_monochrome": 0} for t in ("blurx", "noisex", "starx")
+            t: {"ref_verified": 0, "community_monochrome": 0} for t in ("blurx", "noisex", "starx")
         },
         "by_filter": {},
         "distinct_canonical_targets": 0,
@@ -1315,7 +1204,7 @@ def verify_saved_dataset(accepted: List[dict]) -> dict:
             assert float(b_arr.min()) >= -1e-6 and float(b_arr.max()) <= 1.0 + 1e-6
             assert float(a_arr.min()) >= -1e-6 and float(a_arr.max()) <= 1.0 + 1e-6
 
-            for req_kw in ("OBJECT", "FILTER", "RCTOOL", "SOURCE", "SPLIT", "PEARSONR", "SHIFTPX"):
+            for req_kw in ("OBJECT", "FILTER", "PAIRTOOL", "SOURCE", "SPLIT", "PEARSONR", "SHIFTPX"):
                 assert req_kw in hb and req_kw in ha, f"Missing FITS header {req_kw}"
 
             r_hdr = float(ha["PEARSONR"])
@@ -1352,16 +1241,22 @@ def verify_saved_dataset(accepted: List[dict]) -> dict:
 
 
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build verified reference paired FITS dataset.")
+    parser.add_argument("--extra-manifest", type=Path, default=None, help="Optional extra local paired manifest JSON")
+    args = parser.parse_args()
+
     t_start = time.time()
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
 
-    official_cands = build_official_rc_astro_candidates()
+    extra_cands = load_extra_manifest_candidates(args.extra_manifest)
     community_cands = discover_community_candidates()
-    all_cands = official_cands + community_cands
+    all_cands = extra_cands + community_cands
     print(
         f"[Candidates] Total candidate sources: {len(all_cands)} "
-        f"(official={len(official_cands)}, community={len(community_cands)})"
+        f"(extra={len(extra_cands)}, community={len(community_cands)})"
     )
 
     accepted, rejected = process_all_candidates(all_cands)
@@ -1369,7 +1264,7 @@ def main() -> None:
     elapsed = round(time.time() - t_start, 2)
 
     manifest = {
-        "dataset_name": "rc_astro_paired_fits_v1",
+        "dataset_name": "ref_paired_fits_v1",
         "dataset_root": str(OUT_ROOT),
         "elapsed_seconds": elapsed,
         "summary": summary,
@@ -1380,7 +1275,7 @@ def main() -> None:
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     print("\n" + "=" * 78)
-    print(f"VERIFIED RC ASTRO PAIRED FITS DATASET BUILT IN {elapsed:.1f}s")
+    print(f"VERIFIED REFERENCE PAIRED FITS DATASET BUILT IN {elapsed:.1f}s")
     print(f"Total Verified 32-bit FITS Pairs: {summary['total_verified_pairs']} across {summary['distinct_canonical_targets']} distinct targets")
     print(f"  By Tool  : {summary['by_tool']}")
     print(f"  By Source: {summary['by_source']}")

@@ -96,7 +96,7 @@ try:
         run_noisex,
         run_starx,
     )
-    _RC_IMPORT_ERROR: Optional[Exception] = None
+    _SC_IMPORT_ERROR: Optional[Exception] = None
 except Exception as _exc:
     FITSContext = Any  # type: ignore
     BlurXParams = None  # type: ignore
@@ -108,7 +108,7 @@ except Exception as _exc:
     run_blurx = None  # type: ignore
     run_noisex = None  # type: ignore
     run_starx = None  # type: ignore
-    _RC_IMPORT_ERROR = _exc
+    _SC_IMPORT_ERROR = _exc
 
 from sc_astro_siril.plugins import sc_blurx as mod_bxt
 from sc_astro_siril.plugins import sc_noisex as mod_nxt
@@ -208,10 +208,10 @@ SUITE_WORKFLOW_PRESETS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _require_rc_backend() -> None:
-    if _RC_IMPORT_ERROR is not None or run_blurx is None or run_starx is None or run_noisex is None:
+def _require_sc_backend() -> None:
+    if _SC_IMPORT_ERROR is not None or run_blurx is None or run_starx is None or run_noisex is None:
         raise RuntimeError(
-            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_RC_IMPORT_ERROR}"
+            f"无法加载 sc_astro_siril 核心包 (Failed to import sc_astro_siril): {_SC_IMPORT_ERROR}"
         )
 
 
@@ -347,7 +347,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def build_pipeline_config_from_args(
     args: argparse.Namespace, ctx: Any = None
 ) -> Tuple[List[str], "BlurXParams", "StarXParams", "NoiseXParams"]:
-    _require_rc_backend()
+    _require_sc_backend()
     bxt_p = BlurXParams()
     sxt_p = StarXParams(adaptive=True, recombine=bool(args.recombine))
     if args.shrink_strength is not None:
@@ -488,7 +488,7 @@ def has_cli_action_flags(args: argparse.Namespace) -> bool:
 
 
 def run_batch_cli(args: argparse.Namespace) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     from sc_astro_siril.batch_runner import (
         build_batch_plan,
         discover_batch_fits_files,
@@ -535,7 +535,7 @@ def run_batch_cli(args: argparse.Namespace) -> int:
 
 
 def run_standalone_cli(args: argparse.Namespace) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     if getattr(args, "batch_dir", None):
         return run_batch_cli(args)
     if not args.input or not args.output:
@@ -613,7 +613,7 @@ def run_standalone_cli(args: argparse.Namespace) -> int:
 
 
 def run_siril_headless(siril: Any, args: argparse.Namespace) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     if not siril.is_image_loaded():
         siril.log(
             "[SC Astro Suite] 未加载图像，请先在 Siril 中打开 FITS 图像 (No image loaded).",
@@ -728,7 +728,7 @@ def launch_siril_gui(
     standalone_fits_path: Optional[str] = None,
     lang: Optional[str] = None,
 ) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     from sc_astro_siril.studio_ui import launch_nebula_glass_studio
 
     return launch_nebula_glass_studio(
@@ -740,7 +740,7 @@ def launch_siril_gui(
 
 
 def _legacy_launch_siril_gui(siril: Any) -> int:
-    _require_rc_backend()
+    _require_sc_backend()
     bxt_qt = mod_bxt.get_qt_Exports()
     sxt_qt = mod_sxt.get_qt_Exports()
     nxt_qt = mod_nxt.get_qt_Exports()

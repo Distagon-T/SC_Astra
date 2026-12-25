@@ -1,4 +1,4 @@
-# RC Astro Narrowband Suite for Siril 1.4.6 — Interface & Architecture Specification
+# SC Astro Narrowband Suite for Siril 1.4.6 — Interface & Architecture Specification
 
 ## Environment Rules (CRITICAL)
 1. **Disk Constraint**: `C:` has limited space (~11 GB). **NEVER** write datasets, caches, temp files, or virtual environments to `C:`. Always set `TEMP=E:\myAstraAddon\.tmp`, `TMP=E:\myAstraAddon\.tmp`, `ASTROP_CACHE` / `ASTROPY_CACHEDIR=E:\myAstraAddon\.tmp\astropy` when running scripts.
@@ -141,8 +141,5 @@ High-level API called by Siril plugins, CLI scripts, and test suites:
 
 ---
 
-## 4. Siril 1.4.6 Plugins (`E:\myAstraAddon\siril_plugins\`)
-- `SC_Astro_Studio.py`
-- `SC_Astro_Studio.py`
-- `SC_Astro_Studio.py`
-- `SC_Astro_Studio.py`
+## 4. Siril 1.4.6 Plugin (`E:\myAstraAddon\siril_plugins\`)
+- `SC_Astro_Studio.py` (Unified single-entry 5-tab workstation + `--tool` CLI & batch runner)

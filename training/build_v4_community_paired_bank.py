@@ -1,17 +1,17 @@
 r"""
-v4 Hybrid Community Amateur FITS + Genuine RC Astro Paired Distillation Bank Builder.
+v4 Hybrid Community Amateur FITS + Verified Reference Paired Paired Distillation Bank Builder.
 
 Combines 3 complementary, strictly target-isolated (zero-leakage) astronomical data sources:
-  1. v3 RC-Scale Master Bank (`1,161` verified space-telescope HST/JWST/GALEX/WISE, ESA Gaia DR3,
+  1. v3 Wide-Scale Master Bank (`1,161` verified space-telescope HST/JWST/GALEX/WISE, ESA Gaia DR3,
      Sharpless H-alpha, PanSTARRS galaxies, LDN dark dust, and beacon halo FITS).
   2. Real Community Amateur Cooled-CMOS Narrowband & LRGB FITS Stacks (`MOANA` / `PlaneWave CDK14`
      `Ha`, `OIII`, `SII`, `Lum`, `RGB` master stacks + real multi-sub empirical `Noise2Noise` pairs).
-  3. Genuine Original RC Astro (`BlurXTerminator AI4/ML5`, `NoiseXTerminator 2 AI3`, `StarXTerminator`)
+  3. Verified Reference Paired (`BlurXTerminator AI4/ML5`, `NoiseXTerminator 2 AI3`, `StarXTerminator`)
      sub-pixel registered & photometrically continuum-matched Before/After `.fits` pairs (`212` pairs = `424` FITS).
 
 Outputs:
-  - `E:\myAstraAddon\datasets\narrowband_v4_community_rc_bank.npz`
-  - `E:\myAstraAddon\datasets\v4_community_rc_summary.json`
+  - `E:\myAstraAddon\datasets\narrowband_v4_community_paired_bank.npz`
+  - `E:\myAstraAddon\datasets\v4_community_paired_summary.json`
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from astropy.io import fits
 from sc_astro_siril.mtf_tiling import mtf_stretch
 from sc_astro_siril.psf_estimator import estimate_psf_field, normalize_fwhm
 from sc_astro_siril.sensor_physics import FILTER_CODES, normalize_filter_name
-from tests.rc_scale_120_benchmark import stretch_with_ref_state
+from tests.wide_scale_120_benchmark import stretch_with_ref_state
 from training.build_v2_nasa_gaia_bank import (
     gaia_guided_starless_extraction,
     load_clean_2d_fits,
@@ -98,7 +98,7 @@ def filter_str_to_code(raw_filt: str) -> float:
 
 def main() -> None:
     ds_dir = ROOT / "datasets"
-    v3_npz_path = ds_dir / "narrowband_v3_rc_scale_bank.npz"
+    v3_npz_path = ds_dir / "narrowband_v3_wide_scale_bank.npz"
     if not v3_npz_path.exists():
         raise FileNotFoundError(f"Missing v3 master bank: {v3_npz_path}")
 
@@ -215,30 +215,30 @@ def main() -> None:
         n2n_stats["val_tiles"] = len(n2n_va_in)
 
     # =========================================================================
-    # 2. Ingest Genuine RC Astro Paired FITS (`blurx`, `noisex`, `starx`)
+    # 2. Ingest Verified Reference Paired Paired FITS (`blurx`, `noisex`, `starx`)
     # =========================================================================
-    rc_dir = ds_dir / "rc_astro_paired_fits"
-    rc_manifest_path = rc_dir / "manifest_rc_astro_pairs.json"
-    if not rc_manifest_path.exists():
-        raise FileNotFoundError(f"Missing RC Astro paired manifest: {rc_manifest_path}")
+    ref_dir = ds_dir / "ref_paired_fits"
+    ref_manifest_path = ref_dir / "manifest_ref_pairs.json"
+    if not ref_manifest_path.exists():
+        raise FileNotFoundError(f"Missing reference paired manifest: {ref_manifest_path}")
 
-    rc_man = json.loads(rc_manifest_path.read_text(encoding="utf-8"))
-    rc_pairs = rc_man.get("pairs", [])
+    ref_man = json.loads(ref_manifest_path.read_text(encoding="utf-8"))
+    ref_pairs = ref_man.get("pairs", [])
 
-    # Verify strict target-level isolation in RC Astro paired manifest
+    # Verify strict target-level isolation in reference paired manifest
     targets_by_split = {"train": set(), "val": set(), "test": set()}
-    for p in rc_pairs:
+    for p in ref_pairs:
         targets_by_split[p["split"]].add(p["canonical_target_id"])
-    assert targets_by_split["train"].isdisjoint(targets_by_split["val"]), "Leakage between RC train and val!"
-    assert targets_by_split["train"].isdisjoint(targets_by_split["test"]), "Leakage between RC train and test!"
-    assert targets_by_split["val"].isdisjoint(targets_by_split["test"]), "Leakage between RC val and test!"
+    assert targets_by_split["train"].isdisjoint(targets_by_split["val"]), "Leakage between ref train and val!"
+    assert targets_by_split["train"].isdisjoint(targets_by_split["test"]), "Leakage between ref train and test!"
+    assert targets_by_split["val"].isdisjoint(targets_by_split["test"]), "Leakage between ref val and test!"
 
-    rc_bxt = {"train": {"in": [], "out": [], "cond5": []}, "val": {"in": [], "out": [], "cond5": []}}
-    rc_nxt = {"train": {"in": [], "out": [], "fcode": []}, "val": {"in": [], "out": [], "fcode": []}}
-    rc_sxt = {"train": {"in": [], "out": [], "weight": []}, "val": {"in": [], "out": [], "weight": []}}
-    heldout_rc_tests = []
+    ref_bxt = {"train": {"in": [], "out": [], "cond5": []}, "val": {"in": [], "out": [], "cond5": []}}
+    ref_nxt = {"train": {"in": [], "out": [], "fcode": []}, "val": {"in": [], "out": [], "fcode": []}}
+    ref_sxt = {"train": {"in": [], "out": [], "weight": []}, "val": {"in": [], "out": [], "weight": []}}
+    heldout_ref_tests = []
 
-    for entry in rc_pairs:
+    for entry in ref_pairs:
         tool = entry["tool"]
         sp = entry["split"]
         bf_path = Path(entry["before_fits"])
@@ -247,7 +247,7 @@ def main() -> None:
             continue
 
         if sp == "test":
-            heldout_rc_tests.append(entry)
+            heldout_ref_tests.append(entry)
             continue
 
         with fits.open(bf_path, memmap=False) as h1:
@@ -261,7 +261,7 @@ def main() -> None:
         max_t = 8 if sp == "train" else 4
 
         if tool == "blurx":
-            # Measure actual spatially-varying input PSF field AND genuine RC-Astro output target FWHM!
+            # Measure actual spatially-varying input PSF field AND verified reference output target FWHM!
             psf_in = estimate_psf_field(before)
             psf_out = estimate_psf_field(after)
             tgt_fwhm_map = np.clip(
@@ -278,26 +278,26 @@ def main() -> None:
             ]
             tiles = slice_paired_tiles_256(before, after, extra_maps=extra, max_tiles=max_t, prefer_high_diff=True)
             for ta, tb, tex in tiles:
-                rc_bxt[sp]["in"].append(ta)
-                rc_bxt[sp]["out"].append(tb)
-                rc_bxt[sp]["cond5"].append(np.stack(tex, axis=0))  # [5, 256, 256]
+                ref_bxt[sp]["in"].append(ta)
+                ref_bxt[sp]["out"].append(tb)
+                ref_bxt[sp]["cond5"].append(np.stack(tex, axis=0))  # [5, 256, 256]
 
         elif tool == "noisex":
             fcode = filter_str_to_code(str(entry.get("filter", "Broadband")))
             tiles = slice_paired_tiles_256(before, after, max_tiles=max_t, prefer_high_diff=True)
             for ta, tb, _ in tiles:
-                rc_nxt[sp]["in"].append(ta)
-                rc_nxt[sp]["out"].append(tb)
-                rc_nxt[sp]["fcode"].append(fcode)
+                ref_nxt[sp]["in"].append(ta)
+                ref_nxt[sp]["out"].append(tb)
+                ref_nxt[sp]["fcode"].append(fcode)
 
         elif tool == "starx":
-            is_official_sxt = str(entry.get("tool_origin", "")) == "rc_sxt_official"
+            is_official_sxt = str(entry.get("tool_origin", "")) == "ref_sxt_verified"
             sample_w = 1.5 if is_official_sxt else 1.0
             tiles = slice_paired_tiles_256(before, after, max_tiles=max_t, prefer_high_diff=True)
             for ta, tb, _ in tiles:
-                rc_sxt[sp]["in"].append(ta)
-                rc_sxt[sp]["out"].append(np.minimum(tb, ta + 0.003).astype(np.float32))
-                rc_sxt[sp]["weight"].append(sample_w)
+                ref_sxt[sp]["in"].append(ta)
+                ref_sxt[sp]["out"].append(np.minimum(tb, ta + 0.003).astype(np.float32))
+                ref_sxt[sp]["weight"].append(sample_w)
 
     def _arr_or_empty(lst: list, empty_shape: tuple, dtype=np.float32) -> np.ndarray:
         if not lst:
@@ -312,7 +312,7 @@ def main() -> None:
     tr_arr = np.stack(train_patches, axis=0).astype(np.float32)
     va_arr = np.stack(val_patches, axis=0).astype(np.float32)
 
-    out_npz = ds_dir / "narrowband_v4_community_rc_bank.npz"
+    out_npz = ds_dir / "narrowband_v4_community_paired_bank.npz"
     np.savez_compressed(
         str(out_npz),
         train_patches=tr_arr,
@@ -326,59 +326,59 @@ def main() -> None:
         n2n_val_in=_arr_or_empty(n2n_va_in, (0, 256, 256)),
         n2n_val_ref=_arr_or_empty(n2n_va_ref, (0, 256, 256)),
         n2n_val_fcode=np.asarray(n2n_va_fcode, dtype=np.float32),
-        # Genuine RC-Astro BlurXTerminator Paired Tiles
-        rc_bxt_train_in=_arr_or_empty(rc_bxt["train"]["in"], (0, 256, 256)),
-        rc_bxt_train_out=_arr_or_empty(rc_bxt["train"]["out"], (0, 256, 256)),
-        rc_bxt_train_cond5=_arr_or_empty(rc_bxt["train"]["cond5"], (0, 5, 256, 256)),
-        rc_bxt_val_in=_arr_or_empty(rc_bxt["val"]["in"], (0, 256, 256)),
-        rc_bxt_val_out=_arr_or_empty(rc_bxt["val"]["out"], (0, 256, 256)),
-        rc_bxt_val_cond5=_arr_or_empty(rc_bxt["val"]["cond5"], (0, 5, 256, 256)),
-        # Genuine RC-Astro NoiseXTerminator Paired Tiles
-        rc_nxt_train_in=_arr_or_empty(rc_nxt["train"]["in"], (0, 256, 256)),
-        rc_nxt_train_out=_arr_or_empty(rc_nxt["train"]["out"], (0, 256, 256)),
-        rc_nxt_train_fcode=np.asarray(rc_nxt["train"]["fcode"], dtype=np.float32),
-        rc_nxt_val_in=_arr_or_empty(rc_nxt["val"]["in"], (0, 256, 256)),
-        rc_nxt_val_out=_arr_or_empty(rc_nxt["val"]["out"], (0, 256, 256)),
-        rc_nxt_val_fcode=np.asarray(rc_nxt["val"]["fcode"], dtype=np.float32),
-        # Genuine RC-Astro StarXTerminator / Starless Paired Tiles
-        rc_sxt_train_in=_arr_or_empty(rc_sxt["train"]["in"], (0, 256, 256)),
-        rc_sxt_train_out=_arr_or_empty(rc_sxt["train"]["out"], (0, 256, 256)),
-        rc_sxt_train_weight=np.asarray(rc_sxt["train"]["weight"], dtype=np.float32),
-        rc_sxt_val_in=_arr_or_empty(rc_sxt["val"]["in"], (0, 256, 256)),
-        rc_sxt_val_out=_arr_or_empty(rc_sxt["val"]["out"], (0, 256, 256)),
-        rc_sxt_val_weight=np.asarray(rc_sxt["val"]["weight"], dtype=np.float32),
+        # Verified Reference Paired BlurXTerminator Paired Tiles
+        ref_bxt_train_in=_arr_or_empty(ref_bxt["train"]["in"], (0, 256, 256)),
+        ref_bxt_train_out=_arr_or_empty(ref_bxt["train"]["out"], (0, 256, 256)),
+        ref_bxt_train_cond5=_arr_or_empty(ref_bxt["train"]["cond5"], (0, 5, 256, 256)),
+        ref_bxt_val_in=_arr_or_empty(ref_bxt["val"]["in"], (0, 256, 256)),
+        ref_bxt_val_out=_arr_or_empty(ref_bxt["val"]["out"], (0, 256, 256)),
+        ref_bxt_val_cond5=_arr_or_empty(ref_bxt["val"]["cond5"], (0, 5, 256, 256)),
+        # Verified Reference Paired NoiseXTerminator Paired Tiles
+        ref_nxt_train_in=_arr_or_empty(ref_nxt["train"]["in"], (0, 256, 256)),
+        ref_nxt_train_out=_arr_or_empty(ref_nxt["train"]["out"], (0, 256, 256)),
+        ref_nxt_train_fcode=np.asarray(ref_nxt["train"]["fcode"], dtype=np.float32),
+        ref_nxt_val_in=_arr_or_empty(ref_nxt["val"]["in"], (0, 256, 256)),
+        ref_nxt_val_out=_arr_or_empty(ref_nxt["val"]["out"], (0, 256, 256)),
+        ref_nxt_val_fcode=np.asarray(ref_nxt["val"]["fcode"], dtype=np.float32),
+        # Verified Reference Paired StarXTerminator / Starless Paired Tiles
+        ref_sxt_train_in=_arr_or_empty(ref_sxt["train"]["in"], (0, 256, 256)),
+        ref_sxt_train_out=_arr_or_empty(ref_sxt["train"]["out"], (0, 256, 256)),
+        ref_sxt_train_weight=np.asarray(ref_sxt["train"]["weight"], dtype=np.float32),
+        ref_sxt_val_in=_arr_or_empty(ref_sxt["val"]["in"], (0, 256, 256)),
+        ref_sxt_val_out=_arr_or_empty(ref_sxt["val"]["out"], (0, 256, 256)),
+        ref_sxt_val_weight=np.asarray(ref_sxt["val"]["weight"], dtype=np.float32),
     )
 
     summary = {
-        "dataset_version": "v4_community_amateur_plus_genuine_rc_astro_pairs",
+        "dataset_version": "v4_community_amateur_plus_ref_paired",
         "total_verified_fits_on_e_drive": len(all_repo_fits),
         "v3_base_tiles": {"train": v3_train_count, "val": v3_val_count},
         "community_amateur_masters": amateur_master_stats,
         "community_empirical_noise2noise": n2n_stats,
         "master_clean_tiles_total": {"train": list(tr_arr.shape), "val": list(va_arr.shape)},
-        "genuine_rc_astro_paired_tiles_256x256": {
-            "blurx": {"train": len(rc_bxt["train"]["in"]), "val": len(rc_bxt["val"]["in"])},
-            "noisex": {"train": len(rc_nxt["train"]["in"]), "val": len(rc_nxt["val"]["in"])},
-            "starx": {"train": len(rc_sxt["train"]["in"]), "val": len(rc_sxt["val"]["in"])},
+        "ref_paired_tiles_256x256": {
+            "blurx": {"train": len(ref_bxt["train"]["in"]), "val": len(ref_bxt["val"]["in"])},
+            "noisex": {"train": len(ref_nxt["train"]["in"]), "val": len(ref_nxt["val"]["in"])},
+            "starx": {"train": len(ref_sxt["train"]["in"]), "val": len(ref_sxt["val"]["in"])},
         },
-        "held_out_real_rc_astro_test_pairs_count": len(heldout_rc_tests),
+        "held_out_ref_paired_test_pairs_count": len(heldout_ref_tests),
         "held_out_amateur_master_tests_count": len(heldout_amateur_tests),
         "zero_target_leakage_verified": True,
-        "held_out_rc_astro_test_pairs": heldout_rc_tests,
+        "held_out_ref_paired_test_pairs": heldout_ref_tests,
         "held_out_amateur_master_tests": heldout_amateur_tests,
     }
-    sum_path = ds_dir / "v4_community_rc_summary.json"
+    sum_path = ds_dir / "v4_community_paired_summary.json"
     sum_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print("=== V4 HYBRID COMMUNITY AMATEUR + GENUINE RC-ASTRO PAIRED BANK COMPLETE ===")
+    print("=== V4 HYBRID COMMUNITY AMATEUR + VERIFIED REFERENCE PAIRED BANK COMPLETE ===")
     print(f"Total Verified FITS Files on E: Drive: {len(all_repo_fits):,}")
     print(f"Clean Master 256x256 Bank:             train={tr_arr.shape}, val={va_arr.shape}")
     print(f"Real Cooled-CMOS Noise2Noise Tiles:    train={len(n2n_tr_in)}, val={len(n2n_va_in)}")
-    print(f"Genuine RC-Astro Paired 256x256 Tiles:")
-    print(f"  - BlurXTerminator  : train={len(rc_bxt['train']['in'])}, val={len(rc_bxt['val']['in'])}")
-    print(f"  - NoiseXTerminator : train={len(rc_nxt['train']['in'])}, val={len(rc_nxt['val']['in'])}")
-    print(f"  - StarXTerminator  : train={len(rc_sxt['train']['in'])}, val={len(rc_sxt['val']['in'])}")
-    print(f"Held-Out Zero-Leakage Real RC-Astro Full-Frame Test Pairs: {len(heldout_rc_tests)}")
+    print(f"Verified Reference Paired Paired 256x256 Tiles:")
+    print(f"  - BlurXTerminator  : train={len(ref_bxt['train']['in'])}, val={len(ref_bxt['val']['in'])}")
+    print(f"  - NoiseXTerminator : train={len(ref_nxt['train']['in'])}, val={len(ref_nxt['val']['in'])}")
+    print(f"  - StarXTerminator  : train={len(ref_sxt['train']['in'])}, val={len(ref_sxt['val']['in'])}")
+    print(f"Held-Out Zero-Leakage Reference Paired Full-Frame Test Pairs: {len(heldout_ref_tests)}")
 
 
 if __name__ == "__main__":

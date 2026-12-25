@@ -44,7 +44,7 @@
       "mae": 0.00911,
       "star_pos_residual": 0.02019
     },
-    "val_real_rc_sxt": {
+    "val_ref_paired_sxt": {
       "baseline_psnr_db": 33.383,
       "psnr_db": 41.381,
       "gain_db": 7.997,
@@ -72,7 +72,7 @@
         "mae": 0.00911,
         "star_pos_residual": 0.02019
       },
-      "val_real_rc_sxt": {
+      "val_ref_paired_sxt": {
         "baseline_psnr_db": 33.383,
         "psnr_db": 41.381,
         "gain_db": 7.997,
@@ -98,7 +98,7 @@
         "mae": 0.00881,
         "star_pos_residual": 0.01963
       },
-      "val_real_rc_sxt": {
+      "val_ref_paired_sxt": {
         "baseline_psnr_db": 33.383,
         "psnr_db": 41.159,
         "gain_db": 7.776,

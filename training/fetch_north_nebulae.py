@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Northern Deep-Sky Nebulae & Official ESA Gaia DR3 Co-Registered FITS Downloader
-(Targets N01–N32) for RC Astro Narrowband Suite (Siril 1.4.6).
+(Targets N01–N32) for SC Astro Narrowband Suite (Siril 1.4.6).
 
 Downloads 512x512 TAN-projected ICRS co-registered FITS cutouts into:
     E:\\myAstraAddon\\datasets\\nebulae_60\\north_batch\\
@@ -123,7 +123,7 @@ def get_session() -> requests.Session:
         sess = requests.Session()
         sess.headers.update(
             {
-                "User-Agent": "RC-Astro-Siril-Narrowband-NorthDownloader/1.0 (Astropy; Research)"
+                "User-Agent": "SC-Astro-Siril-Narrowband-NorthDownloader/1.0 (Astropy; Research)"
             }
         )
         _thread_local.session = sess
