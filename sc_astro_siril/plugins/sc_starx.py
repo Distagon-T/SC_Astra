@@ -1842,9 +1842,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     try:
+        _is_headless_fn = getattr(siril, "is_headless", None)
+        _is_cli_fn = getattr(siril, "is_cli", None)
         is_headless_run = (
-            siril.is_headless()
-            or (siril.is_cli() and not args.gui)
+            (bool(_is_headless_fn()) if callable(_is_headless_fn) else False)
+            or ((bool(_is_cli_fn()) if callable(_is_cli_fn) else False) and not args.gui)
             or (has_cli_action_flags(args) and not args.gui)
         )
         if is_headless_run:

@@ -180,6 +180,35 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
             self.assertIn("scipy", str(ctx.exception))
             self.assertIn("-m pip install", str(ctx.exception))
 
+    def test_sirilpy_legacy_without_is_headless_launches_gui_cleanly(self) -> None:
+        """Regression test: sirilpy < 1.0.26 lacks SirilInterface.is_headless()."""
+        from sc_astro_siril.plugins import sc_blurx, sc_noisex, sc_starx, sc_suite
+
+        class _LegacySirilInterface:
+            """Simulates sirilpy < 1.0.26 without is_headless()."""
+
+            def connect(self) -> bool:
+                return True
+
+            def is_cli(self) -> bool:
+                return False
+
+            def disconnect(self) -> None:
+                pass
+
+        class _LegacySirilModule:
+            SirilInterface = _LegacySirilInterface
+
+        for mod in (sc_suite, sc_blurx, sc_starx, sc_noisex):
+            with (
+                mock.patch.object(mod, "s", _LegacySirilModule),
+                mock.patch.object(mod, "launch_siril_gui", return_value=0) as mock_gui,
+                mock.patch.dict(os.environ, {"MY_SOCKET": "/tmp/mock_siril.sock"}, clear=False),
+            ):
+                rc = mod.main([])
+                self.assertEqual(rc, 0, f"{mod.__name__}.main([]) failed on legacy sirilpy")
+                mock_gui.assert_called_once()
+
     def test_apple_silicon_fieldnet_and_narrowbandnet_mps_fp32_and_coreml(self) -> None:
         """Verify both newly trained linear models (FieldNet & NarrowbandNet) adapt cleanly to Apple Silicon M1-M4."""
         # 1. Verify Siril scripts directory is consolidated to exactly ONE entry script: SC_Astro_Studio.py
