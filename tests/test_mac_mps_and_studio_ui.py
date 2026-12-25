@@ -100,6 +100,8 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
             ini_path = install_to_siril.default_siril_config_path()
             self.assertIn("Library", str(ini_path))
             self.assertTrue(str(ini_path).endswith("config.1.4.ini"))
+            self.assertIn("org.siril.Siril", str(ini_path))
+            self.assertIn("siril", str(ini_path).lower())
             imx_path = sensor_physics._resolve_default_imx492_json_path()
             self.assertTrue("IMX492" in str(imx_path) or "ZWO" in str(imx_path))
 
@@ -113,10 +115,45 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "install_mac_m_series.sh must use pure Unix LF line endings!")
         self.assertTrue(raw.startswith(b"#!/usr/bin/env bash\n"))
         sh_txt = raw.decode("utf-8")
+        self.assertIn("org.siril.Siril/siril/venv/bin/python3", sh_txt)
         self.assertIn("sc_astro.pth", sh_txt)
         self.assertIn("SC_Astro_Studio.py", sh_txt)
         self.assertIn("field_joint.pt", sh_txt)
         self.assertIn("narrowband.pt", sh_txt)
+
+    def test_studio_entry_auto_bootstraps_missing_scipy_via_sirilpy(self) -> None:
+        """Verify SC_Astro_Studio auto-installs missing scipy via sirilpy.ensure_installed()."""
+        import importlib.util
+        import SC_Astro_Studio
+
+        # 1. Zero-overhead no-op when all packages are installed
+        SC_Astro_Studio._ensure_runtime_dependencies()
+
+        # 2. When scipy is missing inside Siril, sirilpy.ensure_installed(['scipy']) is invoked
+        real_find_spec = importlib.util.find_spec
+
+        def _missing_scipy(name: str, *args, **kwargs):
+            if name == "scipy":
+                return None
+            return real_find_spec(name, *args, **kwargs)
+
+        fake_sirilpy = mock.MagicMock()
+        with (
+            mock.patch.object(importlib.util, "find_spec", side_effect=_missing_scipy),
+            mock.patch.dict(sys.modules, {"sirilpy": fake_sirilpy}),
+        ):
+            SC_Astro_Studio._ensure_runtime_dependencies()
+            fake_sirilpy.ensure_installed.assert_called_once_with(["scipy"])
+
+        # 3. When scipy is missing outside Siril (no sirilpy), raise clear pip install command
+        with (
+            mock.patch.object(importlib.util, "find_spec", side_effect=_missing_scipy),
+            mock.patch.dict(sys.modules, {"sirilpy": None}),
+        ):
+            with self.assertRaises(ModuleNotFoundError) as ctx:
+                SC_Astro_Studio._ensure_runtime_dependencies()
+            self.assertIn("scipy", str(ctx.exception))
+            self.assertIn("-m pip install", str(ctx.exception))
 
     def test_apple_silicon_fieldnet_and_narrowbandnet_mps_fp32_and_coreml(self) -> None:
         """Verify both newly trained linear models (FieldNet & NarrowbandNet) adapt cleanly to Apple Silicon M1-M4."""

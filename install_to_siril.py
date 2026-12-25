@@ -35,6 +35,8 @@ def default_siril_config_path() -> Path:
     home = Path.home()
     if sys.platform == "darwin":
         mac_candidates = [
+            home / "Library/Application Support/org.siril.Siril/siril/config.1.4.ini",
+            home / "Library/Application Support/org.free-astro.Siril/siril/config.1.4.ini",
             home / "Library/Application Support/org.siril.Siril/config.1.4.ini",
             home / "Library/Application Support/siril/config.1.4.ini",
             home / ".config/siril/config.1.4.ini",
@@ -61,6 +63,8 @@ def default_builtin_script_dirs() -> List[str]:
     if sys.platform == "darwin":
         candidates = [
             Path("/Applications/Siril.app/Contents/Resources/share/siril/scripts"),
+            home / "Library/Application Support/org.siril.Siril/siril/scripts",
+            home / "Library/Application Support/org.free-astro.Siril/siril/scripts",
             home / "Library/Application Support/org.siril.Siril/scripts",
             home / "Library/Application Support/siril/scripts",
             home / ".siril/scripts",

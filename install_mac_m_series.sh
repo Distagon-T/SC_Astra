@@ -14,34 +14,54 @@ echo "======================================================================"
 echo "Repository : ${REPO_DIR}"
 echo "Arch       : $(uname -m) | Chip: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo 'Apple Silicon')"
 
-# Locate Siril 1.4's internal Python virtual environment on macOS
+# Locate Siril 1.4's internal Python virtual environment on macOS.
+# NOTE: Siril 1.4 on macOS nests its user data under `org.siril.Siril/siril/venv/`
+# (or `org.free-astro.Siril/siril/venv/`), NOT directly under `org.siril.Siril/venv/`.
 SIRIL_VENV_CANDIDATES=(
-  "${HOME}/Library/Application Support/org.siril.Siril/venv/bin/python3"
+  "${HOME}/Library/Application Support/org.siril.Siril/siril/venv/bin/python3"
+  "${HOME}/Library/Application Support/org.free-astro.Siril/siril/venv/bin/python3"
   "${HOME}/Library/Application Support/siril/venv/bin/python3"
+  "${HOME}/Library/Application Support/org.siril.Siril/venv/bin/python3"
+  "${HOME}/Library/Application Support/org.free-astro.Siril/venv/bin/python3"
   "${HOME}/.local/share/siril/venv/bin/python3"
 )
 
-SIRIL_PY=""
-for cand in "${SIRIL_VENV_CANDIDATES[@]}"; do
-  if [[ -x "${cand}" ]]; then
-    SIRIL_PY="${cand}"
-    break
-  fi
-done
-
+SIRIL_PY="${SIRIL_PYTHON:-}"
 if [[ -z "${SIRIL_PY}" ]]; then
-  echo "[!] Siril 1.4 internal venv not found yet."
-  echo "    Tip: Open Siril.app -> Scripts -> Get Scripts once so Siril initializes its Python venv,"
-  echo "    or falling back to system python3 for standalone setup..."
+  for cand in "${SIRIL_VENV_CANDIDATES[@]}"; do
+    if [[ -x "${cand}" ]]; then
+      SIRIL_PY="${cand}"
+      break
+    fi
+  done
+fi
+
+# Dynamic fallback search under ~/Library/Application Support for any Siril venv layout
+if [[ -z "${SIRIL_PY}" && -d "${HOME}/Library/Application Support" ]]; then
+  SIRIL_PY="$(find "${HOME}/Library/Application Support" -maxdepth 4 -type f -name "python3" -path "*siril*/venv/bin/python3" 2>/dev/null | head -n 1 || true)"
+  if [[ -z "${SIRIL_PY}" ]]; then
+    SIRIL_PY="$(find "${HOME}/Library/Application Support" -maxdepth 4 -type l -name "python3" -path "*siril*/venv/bin/python3" 2>/dev/null | head -n 1 || true)"
+  fi
+fi
+
+USING_SIRIL_VENV=1
+if [[ -z "${SIRIL_PY}" ]]; then
+  USING_SIRIL_VENV=0
+  echo "[!] WARNING: Siril 1.4 internal Python venv was NOT found under ~/Library/Application Support!"
+  echo "    To let Siril create its venv first: open Siril.app -> Preferences -> Scripts -> Reset Python venv,"
+  echo "    restart Siril, then re-run 'bash install_mac_m_series.sh'."
+  echo "    (SC_Astro_Studio.py will also auto-install missing packages via sirilpy.ensure_installed() on first launch.)"
+  echo "    Falling back to system python3 for standalone setup..."
   SIRIL_PY="$(command -v python3)"
 fi
 
 echo "Using Python: ${SIRIL_PY}"
 
 # 1. Install native ARM64 Apple Silicon dependencies (PyTorch Metal MPS + ONNX CoreML + PyQt6 + Astro)
-echo "[1/4] Installing ARM64 Apple Silicon dependencies (PyTorch MPS + CoreML + PyQt6)..."
+echo "[1/4] Installing ARM64 Apple Silicon dependencies (numpy, scipy, astropy, PyQt6, onnxruntime, torch)..."
 "${SIRIL_PY}" -m pip install --upgrade pip
 "${SIRIL_PY}" -m pip install numpy scipy astropy PyQt6 onnxruntime torch
+"${SIRIL_PY}" -c "import numpy, scipy, astropy, PyQt6; print('  [OK] Core scientific & UI packages verified in:', __import__('sys').executable)"
 
 # Link repository package into Siril's site-packages so `sc_astro_siril` resolves everywhere
 SITE_PKGS="$("${SIRIL_PY}" -c 'import site; print(site.getsitepackages()[0])')"
@@ -90,7 +110,14 @@ echo "[4/4] Registering SC_Astro_Studio.py into Siril 1.4 Scripts menu..."
 "${SIRIL_PY}" "${REPO_DIR}/install_to_siril.py"
 
 echo "======================================================================"
-echo "  Done! Open Siril.app -> Scripts -> SC_Astro_Studio                  "
+if [[ "${USING_SIRIL_VENV}" -eq 1 ]]; then
+  echo "  Done! Siril 1.4 venv configured: ${SIRIL_PY}"
+else
+  echo "  NOTE: Installed into system Python (${SIRIL_PY}) because Siril's venv was not found yet."
+  echo "        On first launch inside Siril.app, SC_Astro_Studio will auto-install dependencies"
+  echo "        via sirilpy.ensure_installed(), or re-run 'bash install_mac_m_series.sh' after opening Siril."
+fi
+echo "  Open Siril.app -> Scripts -> SC_Astro_Studio                        "
 echo "  Or launch standalone UI:                                            "
 echo "    ${SIRIL_PY} ${REPO_DIR}/siril_plugins/SC_Astro_Studio.py --gui"
 echo "======================================================================"

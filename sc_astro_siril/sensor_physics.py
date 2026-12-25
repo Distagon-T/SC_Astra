@@ -29,7 +29,9 @@ def _resolve_default_imx492_json_path() -> Path:
         / "siril-spcc-database"
         / "mono_sensors"
         / "Sony_IMX492.json",
+        home / "Library/Application Support/org.siril.Siril/siril/siril-spcc-database/mono_sensors/Sony_IMX492.json",
         home / "Library/Application Support/org.siril.Siril/siril-spcc-database/mono_sensors/Sony_IMX492.json",
+        home / "Library/Application Support/org.free-astro.Siril/siril/siril-spcc-database/mono_sensors/Sony_IMX492.json",
         home / "Library/Application Support/siril/siril-spcc-database/mono_sensors/Sony_IMX492.json",
         Path("/Applications/Siril.app/Contents/Resources/share/siril-spcc-database/mono_sensors/Sony_IMX492.json"),
         home / ".local/share/siril-spcc-database/mono_sensors/Sony_IMX492.json",

@@ -27,10 +27,12 @@ Usage:
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 # Prevent writing __pycache__ clutter inside Siril plugin directories
 sys.dont_write_bytecode = True
@@ -70,6 +72,8 @@ for _p in (_PACKAGES_DIR, _ADDON_ROOT, _REPO_ROOT):
 # Cross-platform Siril `.python_module` discovery (Windows / macOS Apple Silicon / Linux)
 for _siril_pymod in (
     Path(os.environ.get("LOCALAPPDATA", "")) / "siril" / ".python_module",
+    Path.home() / "Library" / "Application Support" / "org.siril.Siril" / "siril" / ".python_module",
+    Path.home() / "Library" / "Application Support" / "org.free-astro.Siril" / "siril" / ".python_module",
     Path.home() / "Library" / "Application Support" / "org.siril.Siril" / ".python_module",
     Path.home() / "Library" / "Application Support" / "siril" / ".python_module",
     Path.home() / ".local" / "share" / "siril" / ".python_module",
@@ -77,14 +81,65 @@ for _siril_pymod in (
     if _siril_pymod.is_dir() and str(_siril_pymod) not in sys.path:
         sys.path.append(str(_siril_pymod))
 
-# IMPORTANT (Windows DLL Load Order): Import torch BEFORE PyQt6
-try:
-    import torch  # noqa: F401
-except Exception:
-    torch = None  # type: ignore
+
+def _ensure_runtime_dependencies() -> None:
+    """Auto-install missing runtime packages inside Siril 1.4's managed Python venv."""
+    required: List[Tuple[str, str]] = [
+        ("numpy", "numpy"),
+        ("scipy", "scipy"),
+        ("astropy", "astropy"),
+        ("PyQt6", "PyQt6"),
+    ]
+    missing: List[str] = [
+        pip_name for mod_name, pip_name in required if importlib.util.find_spec(mod_name) is None
+    ]
+
+    has_torch = importlib.util.find_spec("torch") is not None
+    has_ort = importlib.util.find_spec("onnxruntime") is not None
+    if not has_torch and not has_ort:
+        if sys.platform == "darwin":
+            # Native macOS PyPI wheels provide Apple Silicon Metal MPS (torch) & CoreML (onnxruntime)
+            missing.extend(["onnxruntime", "torch"])
+        else:
+            missing.append("onnxruntime")
+
+    if not missing:
+        return
+
+    try:
+        import sirilpy as _sirilpy  # type: ignore
+    except Exception:
+        _sirilpy = None
+
+    if _sirilpy is not None and hasattr(_sirilpy, "ensure_installed"):
+        print(
+            f"[SC Astro] Missing packages in Siril Python venv ({sys.executable}): "
+            f"{', '.join(missing)}. Auto-installing via sirilpy.ensure_installed()...",
+            flush=True,
+        )
+        _sirilpy.ensure_installed(missing)
+        importlib.invalidate_caches()
+        return
+
+    pkg_str = " ".join(missing)
+    raise ModuleNotFoundError(
+        f"SC Astro is missing required Python package(s): {', '.join(missing)}.\n"
+        f"Install them into this Python interpreter with:\n"
+        f"  \"{sys.executable}\" -m pip install {pkg_str}"
+    )
+
+
+def _preload_torch_before_pyqt() -> None:
+    """IMPORTANT (Windows DLL Load Order): Import torch BEFORE PyQt6."""
+    try:
+        import torch  # noqa: F401
+    except Exception:
+        pass
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    _ensure_runtime_dependencies()
+    _preload_torch_before_pyqt()
     raw_args = list(sys.argv[1:] if argv is None else argv)
 
     # Optional `--tool blurx|starx|noisex|suite` dispatcher for single-tool CLI scripts
