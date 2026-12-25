@@ -145,6 +145,31 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
             SC_Astro_Studio._ensure_runtime_dependencies()
             fake_sirilpy.ensure_installed.assert_called_once_with(["scipy"])
 
+        # 2b. On macOS when torch & onnxruntime are both missing and torch install fails,
+        #     onnxruntime (CoreML) is still installed cleanly without crashing!
+        def _missing_ai(name: str, *args, **kwargs):
+            if name in ("torch", "onnxruntime"):
+                return None
+            return real_find_spec(name, *args, **kwargs)
+
+        fake_sirilpy_ai = mock.MagicMock()
+
+        def _fail_torch_only(pkgs):
+            if pkgs == ["torch"]:
+                raise RuntimeError("simulated wheel unavailable")
+
+        fake_sirilpy_ai.ensure_installed.side_effect = _fail_torch_only
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(importlib.util, "find_spec", side_effect=_missing_ai),
+            mock.patch.dict(sys.modules, {"sirilpy": fake_sirilpy_ai}),
+        ):
+            SC_Astro_Studio._ensure_runtime_dependencies()
+            self.assertEqual(
+                [c.args[0] for c in fake_sirilpy_ai.ensure_installed.call_args_list],
+                [["torch"], ["onnxruntime"]],
+            )
+
         # 3. When scipy is missing outside Siril (no sirilpy), raise clear pip install command
         with (
             mock.patch.object(importlib.util, "find_spec", side_effect=_missing_scipy),

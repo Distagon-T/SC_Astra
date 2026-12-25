@@ -14,6 +14,12 @@ echo "======================================================================"
 echo "Repository : ${REPO_DIR}"
 echo "Arch       : $(uname -m) | Chip: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo 'Apple Silicon')"
 
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+  echo "[!] Please run WITHOUT sudo (bash install_mac_m_series.sh)."
+  echo "    Running with sudo does not bypass macOS Launch Constraints and may"
+  echo "    leave root-owned files inside ~/Library/Application Support."
+fi
+
 # Locate Siril 1.4's internal Python virtual environment on macOS.
 # NOTE: Siril 1.4 on macOS nests its user data under `org.siril.Siril/siril/venv/`
 # (or `org.free-astro.Siril/siril/venv/`), NOT directly under `org.siril.Siril/venv/`.
@@ -38,39 +44,81 @@ fi
 
 # Dynamic fallback search under ~/Library/Application Support for any Siril venv layout
 if [[ -z "${SIRIL_PY}" && -d "${HOME}/Library/Application Support" ]]; then
-  SIRIL_PY="$(find "${HOME}/Library/Application Support" -maxdepth 4 -type f -name "python3" -path "*siril*/venv/bin/python3" 2>/dev/null | head -n 1 || true)"
-  if [[ -z "${SIRIL_PY}" ]]; then
-    SIRIL_PY="$(find "${HOME}/Library/Application Support" -maxdepth 4 -type l -name "python3" -path "*siril*/venv/bin/python3" 2>/dev/null | head -n 1 || true)"
+  SIRIL_PY="$(find "${HOME}/Library/Application Support" -maxdepth 4 \( -type f -o -type l \) -name "python3" -path "*siril*/venv/bin/python3" 2>/dev/null | head -n 1 || true)"
+fi
+
+HOST_PY="$(command -v python3 || true)"
+SIRIL_VENV_ROOT=""
+USING_SIRIL_VENV=0
+SIRIL_VENV_EXEC_OK=0
+
+if [[ -n "${SIRIL_PY}" ]]; then
+  USING_SIRIL_VENV=1
+  SIRIL_VENV_ROOT="$(cd "$(dirname "${SIRIL_PY}")/.." && pwd)"
+  echo "Found Siril Python : ${SIRIL_PY}"
+  # Probe safely (outside `set -e`): on macOS Sonoma/Sequoia Apple Silicon, AMFI
+  # Launch Constraints often kill (SIGKILL / Killed: 9) Siril.app's bundled Python
+  # when spawned from an external Terminal instead of from inside Siril.app.
+  if "${SIRIL_PY}" -c "import sys" >/dev/null 2>&1; then
+    SIRIL_VENV_EXEC_OK=1
+  else
+    SIRIL_VENV_EXEC_OK=0
   fi
+else
+  echo "[!] Siril 1.4 internal Python venv was not found yet under ~/Library/Application Support."
 fi
 
-USING_SIRIL_VENV=1
-if [[ -z "${SIRIL_PY}" ]]; then
-  USING_SIRIL_VENV=0
-  echo "[!] WARNING: Siril 1.4 internal Python venv was NOT found under ~/Library/Application Support!"
-  echo "    To let Siril create its venv first: open Siril.app -> Preferences -> Scripts -> Reset Python venv,"
-  echo "    restart Siril, then re-run 'bash install_mac_m_series.sh'."
-  echo "    (SC_Astro_Studio.py will also auto-install missing packages via sirilpy.ensure_installed() on first launch.)"
-  echo "    Falling back to system python3 for standalone setup..."
-  SIRIL_PY="$(command -v python3)"
+# Helper: write sc_astro.pth into Siril's site-packages without needing to execute SIRIL_PY
+link_pth_in_venv() {
+  local venv_root="$1"
+  local linked=0
+  for sp in "${venv_root}"/lib/python*/site-packages; do
+    if [[ -d "${sp}" ]]; then
+      rm -f "${sp}/sc_astra.pth"
+      echo "${REPO_DIR}" > "${sp}/sc_astro.pth"
+      echo "  [OK] Linked ${sp}/sc_astro.pth -> ${REPO_DIR}"
+      linked=1
+    fi
+  done
+  return $((linked == 0))
+}
+
+# ------------------------------------------------------------------------------
+# Step 1: Configure dependencies & link repository package
+# ------------------------------------------------------------------------------
+if [[ "${USING_SIRIL_VENV}" -eq 1 && "${SIRIL_VENV_EXEC_OK}" -eq 1 ]]; then
+  echo "[1/4] Installing ARM64 Apple Silicon dependencies into Siril 1.4 venv..."
+  "${SIRIL_PY}" -m pip install --upgrade pip || true
+  "${SIRIL_PY}" -m pip install numpy scipy astropy PyQt6 onnxruntime torch
+  "${SIRIL_PY}" -c "import numpy, scipy, astropy, PyQt6; print('  [OK] Core scientific & UI packages verified in:', __import__('sys').executable)"
+  link_pth_in_venv "${SIRIL_VENV_ROOT}" || {
+    SITE_PKGS="$("${SIRIL_PY}" -c 'import site; print(site.getsitepackages()[0])')"
+    rm -f "${SITE_PKGS}/sc_astra.pth"
+    echo "${REPO_DIR}" > "${SITE_PKGS}/sc_astro.pth"
+    echo "  [OK] Linked ${SITE_PKGS}/sc_astro.pth -> ${REPO_DIR}"
+  }
+  UTIL_PY="${SIRIL_PY}"
+elif [[ "${USING_SIRIL_VENV}" -eq 1 && "${SIRIL_VENV_EXEC_OK}" -eq 0 ]]; then
+  echo "[1/4] Detected macOS Launch Constraint (SIGKILL / Killed: 9) when calling Siril's"
+  echo "      bundled Python directly from Terminal — this is normal on Apple Silicon macOS!"
+  echo "      Skipping external pip call; Siril.app itself is authorized to run its venv and"
+  echo "      SC_Astro_Studio.py will auto-install scipy/astropy/PyQt6/torch/onnxruntime"
+  echo "      via sirilpy.ensure_installed() on its first launch inside Siril.app."
+  link_pth_in_venv "${SIRIL_VENV_ROOT}" || true
+  UTIL_PY="${HOST_PY}"
+else
+  echo "[1/4] Siril venv not initialized yet; using system python3 (${HOST_PY}) for registration..."
+  UTIL_PY="${HOST_PY}"
 fi
 
-echo "Using Python: ${SIRIL_PY}"
+if [[ -z "${UTIL_PY}" ]]; then
+  echo "[ERR] No runnable python3 found on PATH." >&2
+  exit 1
+fi
 
-# 1. Install native ARM64 Apple Silicon dependencies (PyTorch Metal MPS + ONNX CoreML + PyQt6 + Astro)
-echo "[1/4] Installing ARM64 Apple Silicon dependencies (numpy, scipy, astropy, PyQt6, onnxruntime, torch)..."
-"${SIRIL_PY}" -m pip install --upgrade pip
-"${SIRIL_PY}" -m pip install numpy scipy astropy PyQt6 onnxruntime torch
-"${SIRIL_PY}" -c "import numpy, scipy, astropy, PyQt6; print('  [OK] Core scientific & UI packages verified in:', __import__('sys').executable)"
-
-# Link repository package into Siril's site-packages so `sc_astro_siril` resolves everywhere
-SITE_PKGS="$("${SIRIL_PY}" -c 'import site; print(site.getsitepackages()[0])')"
-rm -f "${SITE_PKGS}/sc_astra.pth"
-echo "${REPO_DIR}" > "${SITE_PKGS}/sc_astro.pth"
-echo "Linked ${SITE_PKGS}/sc_astro.pth -> ${REPO_DIR}"
-
-# 2. Verify bundled linear StarX (FieldNet) & Narrowband NoiseX (NarrowbandNet) weights;
-#    download optional BlurX / legacy weights from GitHub Releases if not present locally
+# ------------------------------------------------------------------------------
+# Step 2: Verify bundled linear StarX (FieldNet) & Narrowband NoiseX weights
+# ------------------------------------------------------------------------------
 echo "[2/4] Verifying bundled FieldNet & NarrowbandNet weights in sc_astro_siril/weights/..."
 for wf in field_joint.pt field_joint.onnx narrowband.pt narrowband.onnx; do
   if [[ ! -f "${REPO_DIR}/sc_astro_siril/weights/${wf}" ]]; then
@@ -82,14 +130,17 @@ echo "  [OK] Bundled FieldNet & NarrowbandNet (.pt + .onnx) weights verified."
 
 if [[ ! -f "${REPO_DIR}/models/blurx_nb_v1.pt" ]]; then
   echo "  Downloading optional BlurX & legacy v4 weights from GitHub Releases..."
-  "${SIRIL_PY}" "${REPO_DIR}/download_weights.py" || echo "  [WARN] Optional release weights skipped (StarX & Narrowband NoiseX remain 100% ready)."
+  "${UTIL_PY}" "${REPO_DIR}/download_weights.py" || echo "  [WARN] Optional release weights skipped (StarX & Narrowband NoiseX remain 100% ready)."
 else
   echo "  [OK] Optional BlurX / legacy weights already present in models/."
 fi
 
-# 3. Smoke-test Apple Silicon Metal MPS / CoreML inference on BOTH newly trained models
-echo "[3/4] Verifying Apple Silicon Metal MPS / CoreML inference on FieldNet & NarrowbandNet..."
-"${SIRIL_PY}" -c "
+# ------------------------------------------------------------------------------
+# Step 3: Smoke-test Apple Silicon Metal MPS / CoreML inference (when executable)
+# ------------------------------------------------------------------------------
+if [[ "${USING_SIRIL_VENV}" -eq 1 && "${SIRIL_VENV_EXEC_OK}" -eq 1 ]]; then
+  echo "[3/4] Verifying Apple Silicon Metal MPS / CoreML inference on FieldNet & NarrowbandNet..."
+  "${SIRIL_PY}" -c "
 import os, sys, numpy as np
 os.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')
 sys.path.insert(0, '${REPO_DIR}')
@@ -104,20 +155,25 @@ assert np.isfinite(starless).all() and np.isfinite(den).all()
 print('  [OK] FieldNet StarX       :', sx_info['model_version'], '|', sx_info['backend'], '|', sx_info['device'])
 print('  [OK] NarrowbandNet NoiseX :', nx_info['model_version'], '|', nx_info['backend'], '|', nx_info['device'])
 "
+else
+  echo "[3/4] Skipping external Terminal smoke-test (Siril.app will auto-install & verify on first launch)."
+fi
 
-# 4. Register single unified SC_Astro_Studio.py into macOS Siril 1.4 config.1.4.ini
+# ------------------------------------------------------------------------------
+# Step 4: Register single unified SC_Astro_Studio.py into macOS Siril 1.4
+# ------------------------------------------------------------------------------
 echo "[4/4] Registering SC_Astro_Studio.py into Siril 1.4 Scripts menu..."
-"${SIRIL_PY}" "${REPO_DIR}/install_to_siril.py"
+"${UTIL_PY}" "${REPO_DIR}/install_to_siril.py"
 
 echo "======================================================================"
-if [[ "${USING_SIRIL_VENV}" -eq 1 ]]; then
+if [[ "${USING_SIRIL_VENV}" -eq 1 && "${SIRIL_VENV_EXEC_OK}" -eq 1 ]]; then
   echo "  Done! Siril 1.4 venv configured: ${SIRIL_PY}"
+  echo "  Open Siril.app -> Scripts -> SC_Astro_Studio"
 else
-  echo "  NOTE: Installed into system Python (${SIRIL_PY}) because Siril's venv was not found yet."
-  echo "        On first launch inside Siril.app, SC_Astro_Studio will auto-install dependencies"
-  echo "        via sirilpy.ensure_installed(), or re-run 'bash install_mac_m_series.sh' after opening Siril."
+  echo "  Done! SC_Astro_Studio.py is registered in Siril 1.4!"
+  echo "  Next step: Open Siril.app -> Scripts -> SC_Astro_Studio"
+  echo "  On first launch inside Siril.app, missing Python packages (scipy,"
+  echo "  astropy, PyQt6, torch Metal MPS / onnxruntime CoreML) will be"
+  echo "  installed automatically into Siril's own venv — watch Siril's Console."
 fi
-echo "  Open Siril.app -> Scripts -> SC_Astro_Studio                        "
-echo "  Or launch standalone UI:                                            "
-echo "    ${SIRIL_PY} ${REPO_DIR}/siril_plugins/SC_Astro_Studio.py --gui"
 echo "======================================================================"

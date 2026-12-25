@@ -90,20 +90,21 @@ def _ensure_runtime_dependencies() -> None:
         ("astropy", "astropy"),
         ("PyQt6", "PyQt6"),
     ]
-    missing: List[str] = [
+    missing_core: List[str] = [
         pip_name for mod_name, pip_name in required if importlib.util.find_spec(mod_name) is None
     ]
 
     has_torch = importlib.util.find_spec("torch") is not None
     has_ort = importlib.util.find_spec("onnxruntime") is not None
+    missing_ai: List[str] = []
     if not has_torch and not has_ort:
         if sys.platform == "darwin":
             # Native macOS PyPI wheels provide Apple Silicon Metal MPS (torch) & CoreML (onnxruntime)
-            missing.extend(["onnxruntime", "torch"])
+            missing_ai = ["torch", "onnxruntime"]
         else:
-            missing.append("onnxruntime")
+            missing_ai = ["onnxruntime"]
 
-    if not missing:
+    if not missing_core and not missing_ai:
         return
 
     try:
@@ -112,18 +113,43 @@ def _ensure_runtime_dependencies() -> None:
         _sirilpy = None
 
     if _sirilpy is not None and hasattr(_sirilpy, "ensure_installed"):
-        print(
-            f"[SC Astro] Missing packages in Siril Python venv ({sys.executable}): "
-            f"{', '.join(missing)}. Auto-installing via sirilpy.ensure_installed()...",
-            flush=True,
-        )
-        _sirilpy.ensure_installed(missing)
+        if missing_core:
+            print(
+                f"[SC Astro] 首次运行：正在为 Siril Python 环境自动安装核心依赖 "
+                f"(Auto-installing core packages): {', '.join(missing_core)} ...",
+                flush=True,
+            )
+            _sirilpy.ensure_installed(missing_core)
+
+        if missing_ai:
+            installed_any_ai = False
+            for ai_pkg in missing_ai:
+                try:
+                    print(
+                        f"[SC Astro] 正在自动安装 AI 加速引擎 (Auto-installing AI backend): {ai_pkg} ...",
+                        flush=True,
+                    )
+                    _sirilpy.ensure_installed([ai_pkg])
+                    installed_any_ai = True
+                except Exception as exc:
+                    print(
+                        f"[SC Astro] [WARN] Optional AI backend '{ai_pkg}' install skipped: {exc}",
+                        flush=True,
+                    )
+            if not installed_any_ai:
+                print(
+                    "[SC Astro] [WARN] Neither torch nor onnxruntime could be installed automatically; "
+                    "falling back to analytical mode until one is installed.",
+                    flush=True,
+                )
+
         importlib.invalidate_caches()
         return
 
-    pkg_str = " ".join(missing)
+    all_missing = missing_core + missing_ai
+    pkg_str = " ".join(all_missing)
     raise ModuleNotFoundError(
-        f"SC Astro is missing required Python package(s): {', '.join(missing)}.\n"
+        f"SC Astro is missing required Python package(s): {', '.join(all_missing)}.\n"
         f"Install them into this Python interpreter with:\n"
         f"  \"{sys.executable}\" -m pip install {pkg_str}"
     )
