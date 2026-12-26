@@ -267,7 +267,7 @@ def run_siril_cli_e2e_test() -> dict:
     if out_fit.exists():
         out_fit.unlink()
 
-    plugins_dir = ROOT / "siril_plugins"
+    plugins_dir = ROOT / "SC_Astro_plugins"
     studio_py = (plugins_dir / "SC_Astro_Studio.py").as_posix()
     bxt_py = f'{studio_py}" --tool blurx'
     sxt_py = f'{studio_py}" --tool starx'

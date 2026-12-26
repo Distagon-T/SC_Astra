@@ -5,7 +5,7 @@
 """
 install_to_siril.py — Safe Siril 1.4.x Plugin Installer for SC Astro Studio
 ===========================================================================
-Safely registers `siril_plugins/` (containing the single unified `SC_Astro_Studio.py`
+Safely registers `SC_Astro_plugins/` (containing the single unified `SC_Astro_Studio.py`
 workstation entry point) into Siril 1.4's GLib GKeyFile configuration (`config.1.4.ini`)
 under `[gui]` `script_path`, while:
   1. Creating a `.bak` backup of `config.1.4.ini` first,
@@ -121,7 +121,10 @@ def deduplicate_paths(paths: List[str]) -> List[str]:
 
 
 def update_siril_ini_content(
-    raw_text: str, plugin_dir: Path, remove: bool = False
+    raw_text: str,
+    plugin_dir: Path,
+    remove: bool = False,
+    legacy_remove_dirs: Tuple[Path, ...] = (),
 ) -> Tuple[str, List[str], bool]:
     """
     Surgically updates ONLY `script_path=...` inside `[gui]` in `config.1.4.ini`,
@@ -155,13 +158,21 @@ def update_siril_ini_content(
 
     existing_paths = parse_glib_strlist(current_raw_val)
     target_norm = os.path.normcase(os.path.normpath(str(plugin_dir)))
+    legacy_norms = {
+        os.path.normcase(os.path.normpath(str(lp)))
+        for lp in legacy_remove_dirs
+        if os.path.normcase(os.path.normpath(str(lp))) != target_norm
+    }
 
     if remove:
+        remove_set = {target_norm} | legacy_norms
         new_paths = [
-            p for p in existing_paths if os.path.normcase(os.path.normpath(p)) != target_norm
+            p for p in existing_paths if os.path.normcase(os.path.normpath(p)) not in remove_set
         ]
     else:
-        seed_paths = list(existing_paths)
+        seed_paths = [
+            p for p in existing_paths if os.path.normcase(os.path.normpath(p)) not in legacy_norms
+        ]
         if not seed_paths:
             seed_paths.extend(default_builtin_script_dirs())
         seed_paths.append(str(plugin_dir))
@@ -215,7 +226,8 @@ def verify_plugins(plugin_dir: Path) -> List[Path]:
 
 def main(argv: List[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent
-    default_plugins = repo_root / "siril_plugins"
+    default_plugins = repo_root / "SC_Astro_plugins"
+    legacy_plugins = (repo_root / "siril_plugins",)
 
     parser = argparse.ArgumentParser(
         description="Register SC Astro Studio plugin into Siril 1.4 config.1.4.ini"
@@ -230,12 +242,12 @@ def main(argv: List[str] | None = None) -> int:
         "--plugin-dir",
         type=Path,
         default=default_plugins,
-        help="Path to siril_plugins directory",
+        help="Path to SC_Astro_plugins directory",
     )
     parser.add_argument(
         "--uninstall",
         action="store_true",
-        help="Remove siril_plugins from Siril config.1.4.ini script_path",
+        help="Remove SC_Astro_plugins from Siril config.1.4.ini script_path",
     )
     parser.add_argument(
         "--dry-run",
@@ -260,7 +272,10 @@ def main(argv: List[str] | None = None) -> int:
     raw_text = raw_bytes.decode("utf-8")
 
     new_text, final_paths, changed = update_siril_ini_content(
-        raw_text, plugin_dir=plugin_dir, remove=args.uninstall
+        raw_text,
+        plugin_dir=plugin_dir,
+        remove=args.uninstall,
+        legacy_remove_dirs=legacy_plugins,
     )
 
     if args.dry_run:

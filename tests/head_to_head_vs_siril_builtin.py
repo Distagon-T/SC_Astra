@@ -696,7 +696,7 @@ def main() -> None:
     s_siril_native_sl = (1.0 - native_star_mask) * hh_ref_s + native_star_mask * grey_opening(s_fmed_full, size=(9, 9))
 
     # 3) Run OUR `SC_StarX v3` via real `siril-cli.exe`!
-    sxt_script = (ROOT / "siril_plugins" / "SC_Astro_Studio.py").as_posix()
+    sxt_script = (ROOT / "SC_Astro_plugins" / "SC_Astro_Studio.py").as_posix()
     run_siril_ssf(work, [
         "load star_in.fit",
         f'pyscript "{sxt_script}" --apply --generate-stars',

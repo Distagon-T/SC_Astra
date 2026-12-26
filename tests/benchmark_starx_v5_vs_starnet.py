@@ -25,7 +25,7 @@ os.environ["ASTROPY_CACHE_DIR"] = r"E:\myAstraAddon\.tmp\astropy"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(r"E:\myAstraAddon")
-for _p in (str(ROOT), str(ROOT / ".py312_packages"), str(ROOT / "siril_plugins")):
+for _p in (str(ROOT), str(ROOT / ".py312_packages"), str(ROOT / "SC_Astro_plugins")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

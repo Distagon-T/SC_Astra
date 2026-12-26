@@ -23,7 +23,7 @@ os.environ["TMP"] = str(TMP_ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 for _p in (
-    str(WORKSPACE_ROOT / "siril_plugins"),
+    str(WORKSPACE_ROOT / "SC_Astro_plugins"),
     str(WORKSPACE_ROOT / ".py312_packages"),
     str(WORKSPACE_ROOT),
 ):
@@ -212,7 +212,7 @@ class TestAppleSiliconAdaptation(unittest.TestCase):
     def test_apple_silicon_fieldnet_and_narrowbandnet_mps_fp32_and_coreml(self) -> None:
         """Verify both newly trained linear models (FieldNet & NarrowbandNet) adapt cleanly to Apple Silicon M1-M4."""
         # 1. Verify Siril scripts directory is consolidated to exactly ONE entry script: SC_Astro_Studio.py
-        plugin_scripts = sorted(p.name for p in (WORKSPACE_ROOT / "siril_plugins").glob("*.py"))
+        plugin_scripts = sorted(p.name for p in (WORKSPACE_ROOT / "SC_Astro_plugins").glob("*.py"))
         self.assertEqual(plugin_scripts, ["SC_Astro_Studio.py"])
 
         # 2. Verify FieldNet & NarrowbandNet force exact FP32 on Apple Silicon Metal MPS (no FP16 linear bias)
@@ -700,7 +700,7 @@ class TestNebulaGlassStudioUI(unittest.TestCase):
             app.processEvents()
 
             # 5. Verify unified single-entry SC_Astro_Studio.py CLI `--help` and `--tool` routing
-            studio_plugin = WORKSPACE_ROOT / "siril_plugins" / "SC_Astro_Studio.py"
+            studio_plugin = WORKSPACE_ROOT / "SC_Astro_plugins" / "SC_Astro_Studio.py"
             self.assertTrue(studio_plugin.is_file())
             for extra_args in (["--help"], ["--tool", "noisex", "--help"], ["--tool", "starx", "--help"]):
                 proc = subprocess.run(

@@ -6,7 +6,7 @@
 
 > **致敬 [RC Astro](https://www.rc-astro.com/)**：**SC Astro** 谨向 **Russell Croman (RC Astro)** 致敬——RC Astro 开创性的 `BlurXTerminator`、`StarXTerminator` 与 `NoiseXTerminator` 深刻启发了现代深空天文摄影工作流。**SC Astro** 是专为 **Siril 1.4**（Windows CUDA 与 macOS Apple Silicon M1–M4）打造的 100% 独立开源实现，所有代码与神经网络权重均从零独立开发与本地训练。
 
-**线性 `FieldNet` 去星与弱信号 `NarrowbandNet` 降噪重训更新** — 现已将全部工具精简整合为单一 Siril 入口脚本 **[SC_Astro_Studio.py](siril_plugins/SC_Astro_Studio.py)**，并随仓内置最新线性 [StarX（`FieldNet`）与窄带弱信号 NoiseX（`NarrowbandNet`）](docs/FieldNet.md) 权重（`sc_astro_siril/weights/` 含 PyTorch `.pt` 与 Apple CoreML / ONNX `.onnx` 双格式）。针对 `OIII` / `SII` 在 Siril `AutoStretch` 下的背景斑驳问题专项重训，`IC404 OIII` 净空 `8–16 px` 斑驳降低 **`10.4×–19.9×`**，同时完整保留暗弱细丝锐度与实时缩星回叠能力。
+**线性 `FieldNet` 去星与弱信号 `NarrowbandNet` 降噪重训更新** — 现已将全部工具精简整合为单一 Siril 入口脚本 **[SC_Astro_Studio.py](SC_Astro_plugins/SC_Astro_Studio.py)**，并随仓内置最新线性 [StarX（`FieldNet`）与窄带弱信号 NoiseX（`NarrowbandNet`）](docs/FieldNet.md) 权重（`sc_astro_siril/weights/` 含 PyTorch `.pt` 与 Apple CoreML / ONNX `.onnx` 双格式）。针对 `OIII` / `SII` 在 Siril `AutoStretch` 下的背景斑驳问题专项重训，`IC404 OIII` 净空 `8–16 px` 斑驳降低 **`10.4×–19.9×`**，同时完整保留暗弱细丝锐度与实时缩星回叠能力。
 
 <p align="center">
   <b>专为 Siril 1.4 与深空窄带 / 宽带 LRGB 摄影打造的全栈开源深度学习三件套（单入口精简版 • 中英双语实时切换）</b><br/>
@@ -62,7 +62,7 @@
 
 ```text
 SC Astro/
-├── siril_plugins/
+├── SC_Astro_plugins/
 │   └── SC_Astro_Studio.py          # Siril 1.4 [脚本] 菜单唯一精简入口（五合一 GUI + --tool CLI + 批处理）
 ├── sc_astro_siril/                 # 核心物理、神经网络与跨平台推理引擎包
 │   ├── narrowband_net.py           # 窄带弱信号专训 NarrowbandNet（双通 B 样条旁路 + 1/16 多尺度空洞/池化瓶颈）
@@ -121,7 +121,7 @@ $$
 | **`NoiseXNet`** | **20.95 M** | `40` / `(2,3,4,6)` / `4` / `(2,2,2,2)` | **4 通道**：`[图, sigma_map, snr_gate, filter_code_map]` | 按 `Ha/OIII/SII/SHO` 波段与局部噪声图自适应降噪，推理端支持高低频分离的 `Detail` 细节无损回注 |
 | **`StarXNetV2`** | **23.36 M** | `32` / `(2,3,4,5)` / `4` / `(2,2,2,2)` + **2× 金字塔光晕瓶颈** | **4 通道**：`[图, macro_bg_64px, 亮脊高通对比度, 波段编码]` | `1/16 + 1/32 + 1/64 + 全局` `PyramidHaloContextBlock` 覆盖 `60–320 px` 偏心滤光片反射鬼影与过曝星晕；各向异性结构张量电离丝保护（`coherence > 0.62`）+ 五级 $C^\infty$ 天光下包络修复杜绝麻子残星与黑圈黑坑 |
 
-### 2.5 跨平台推理引擎与 Siril 1.4 深度集成 (`processors.py` & `siril_plugins/`)
+### 2.5 跨平台推理引擎与 Siril 1.4 深度集成 (`processors.py` & `SC_Astro_plugins/`)
 
 - **Windows NVIDIA CUDA**：`torch.amp.autocast("cuda", dtype=torch.float16)` + `Batch=4` + 按文件修改时间戳索引的内存模型热缓存 `_MODEL_CACHE`，选区 ROI 预览耗时仅 `~0.5–0.8s`。
 - **macOS Apple Silicon (`M1 / M2 / M3 / M4`)**：
@@ -277,12 +277,12 @@ bash install_mac_m_series.sh
 1. **Siril 1.4 交互式 GUI（推荐唯一入口）**：打开 Siril 1.4 → 顶部菜单 **`脚本 (Scripts)`** → 点击 **`SC_Astro_Studio`**。打开后顶部集成 **`BlurX` / `StarX` / `NoiseX` / `流水线` / `批量处理`** 全部功能，右上角点击 **`🌐 EN` / `🌐 中文`** 即可实时切换语言。
 2. **批量后缀路由模式（GUI `▤ 批量处理` 标签页 & `--batch-dir` 命令行）**：
    ```bash
-   python siril_plugins/SC_Astro_Studio.py --batch-dir ./masters --output-dir ./processed --by-suffix
+   python SC_Astro_plugins/SC_Astro_Studio.py --batch-dir ./masters --output-dir ./processed --by-suffix
    ```
 3. **脱离 Siril 独立桌面 GUI & 单工具命令行（`--tool blurx|starx|noisex`）**：
    ```bash
-   python siril_plugins/SC_Astro_Studio.py --gui --lang zh --input your_stack.fit
-   python siril_plugins/SC_Astro_Studio.py --tool noisex --input OIII_starless.fit --output OIII_clean.fit --filter-override OIII --denoise 0.90 --detail 0.23
+   python SC_Astro_plugins/SC_Astro_Studio.py --gui --lang zh --input your_stack.fit
+   python SC_Astro_plugins/SC_Astro_Studio.py --tool noisex --input OIII_starless.fit --output OIII_clean.fit --filter-override OIII --denoise 0.90 --detail 0.23
    ```
 
 ---

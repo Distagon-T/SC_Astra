@@ -6,7 +6,7 @@
 
 > **Tribute to [RC Astro](https://www.rc-astro.com/)**: **SC Astro** is built in tribute to **Russell Croman (RC Astro)**, whose pioneering `BlurXTerminator`, `StarXTerminator`, and `NoiseXTerminator` tools reshaped modern deep-sky astrophotography workflows. **SC Astro** is a 100% independent open-source implementation created natively for **Siril 1.4** (`Windows CUDA` & `macOS Apple Silicon M1–M4`) with all neural architectures and weights trained independently from scratch.
 
-**Linear `FieldNet` & Weak-Signal `NarrowbandNet` Update** — The unified single-entry **[SC_Astro_Studio.py](siril_plugins/SC_Astro_Studio.py)** workstation bundles our latest linear [StarX (`FieldNet`) and Weak-Signal Narrowband NoiseX (`NarrowbandNet`)](docs/FieldNet.md) models directly inside `sc_astro_siril/weights/` (both PyTorch `.pt` for CUDA / Apple Silicon Metal MPS FP32 and ONNX `.onnx` for Apple CoreML MLProgram / DirectML / CPU). In `Pipeline`, enable `StarX` + `NoiseX` to separate stars linearly, suppress `OIII` / `SII` / `Ha` `AutoStretch` background mottling (`10.4×–19.9×` cleaner `8–16 px` `OIII` sky with crisp faint filaments), and dial live star-reduction recomposition interactively.
+**Linear `FieldNet` & Weak-Signal `NarrowbandNet` Update** — The unified single-entry **[SC_Astro_Studio.py](SC_Astro_plugins/SC_Astro_Studio.py)** workstation bundles our latest linear [StarX (`FieldNet`) and Weak-Signal Narrowband NoiseX (`NarrowbandNet`)](docs/FieldNet.md) models directly inside `sc_astro_siril/weights/` (both PyTorch `.pt` for CUDA / Apple Silicon Metal MPS FP32 and ONNX `.onnx` for Apple CoreML MLProgram / DirectML / CPU). In `Pipeline`, enable `StarX` + `NoiseX` to separate stars linearly, suppress `OIII` / `SII` / `Ha` `AutoStretch` background mottling (`10.4×–19.9×` cleaner `8–16 px` `OIII` sky with crisp faint filaments), and dial live star-reduction recomposition interactively.
 
 <p align="center">
   <b>Full-Stack Open-Source Deep-Learning Astrophotography Suite for Siril 1.4 (Narrowband & Broadband LRGB)</b><br/>
@@ -62,7 +62,7 @@ Generic natural-image restoration networks fail catastrophically on 32-bit linea
 
 ```text
 SC Astro/
-├── siril_plugins/
+├── SC_Astro_plugins/
 │   └── SC_Astro_Studio.py          # Single unified Siril 1.4 [Scripts] entry point (GUI + --tool CLI + Batch)
 ├── sc_astro_siril/                 # Core astrophysics, neural architectures & cross-platform inference package
 │   ├── narrowband_net.py           # Weak-signal mono NarrowbandNet (2-pass B-spline bypass + 1/16 multi-scale context)
@@ -121,7 +121,7 @@ All three networks build upon **NAFNet** (Nonlinear Activation Free gated residu
 | **`NoiseXNet`** | **20.95 M** | `40` / `(2,3,4,6)` / `4` / `(2,2,2,2)` | **4 ch**: `[img, sigma_map, snr_gate, filter_code_map]` | Filter-wavelength & local-$\sigma$ adaptive denoising with high/low-frequency separated `Detail` micro-structure reinjection |
 | **`StarXNetV2`** | **23.36 M** | `32` / `(2,3,4,5)` / `4` / `(2,2,2,2)` + **2× Pyramid Halo Context** | **4 ch**: `[img, macro_bg_64px, local_shelf_contrast, channel_code]` | Full-tile `1/16 + 1/32 + 1/64 + global` `PyramidHaloContextBlock` captures `60–320 px` eccentric filter ghost disks & blooming aureoles; anisotropic structure-tensor filament guard (`coherence > 0.62`) + 5-level $C^\infty$ lower-envelope healer guarantees zero measles & zero dark craters |
 
-### 2.5 Cross-Platform Acceleration & Siril 1.4 Integration (`processors.py` & `siril_plugins/`)
+### 2.5 Cross-Platform Acceleration & Siril 1.4 Integration (`processors.py` & `SC_Astro_plugins/`)
 
 - **Windows NVIDIA CUDA**: `torch.amp.autocast("cuda", dtype=torch.float16)` + `Batch=4` + mtime-indexed hot `_MODEL_CACHE`, delivering `~0.5–0.8s` interactive ROI previews.
 - **macOS Apple Silicon (`M1 / M2 / M3 / M4`)**:
@@ -295,22 +295,22 @@ bash install_mac_m_series.sh
    - **Live Language Toggle**: Non-Chinese systems default to English; click **`🌐 中文 / 🌐 EN`** at top-right anytime to switch instantaneously.
 2. **Standalone Desktop GUI (Without Opening Siril)**:
    ```bash
-   python siril_plugins/SC_Astro_Studio.py --gui --lang en --input your_master_stack.fit
+   python SC_Astro_plugins/SC_Astro_Studio.py --gui --lang en --input your_master_stack.fit
    ```
 3. **Suffix-Routed Multi-File Batch Mode (GUI `▤ Batch` Tab & `--batch-dir` CLI)**:
    ```bash
-   python siril_plugins/SC_Astro_Studio.py --batch-dir ./masters --output-dir ./processed --by-suffix
+   python SC_Astro_plugins/SC_Astro_Studio.py --batch-dir ./masters --output-dir ./processed --by-suffix
    ```
 4. **Automated Siril `.ssf` Scripts & Single-Tool Headless CLI (`--tool`)**:
    ```siril
    requires 1.4.0
    load OIII_stacked.fit
-   pyscript "/path/to/SC_Astra/siril_plugins/SC_Astro_Studio.py" --apply --steps sxt,nxt --filter-override OIII --denoise 0.90 --detail 0.23 --generate-stars --recombine --shrink-strength 0.75
+   pyscript "/path/to/SC_Astra/SC_Astro_plugins/SC_Astro_Studio.py" --apply --steps sxt,nxt --filter-override OIII --denoise 0.90 --detail 0.23 --generate-stars --recombine --shrink-strength 0.75
    save OIII_processed.fit
    ```
    ```bash
    # Invoke an individual tool from the single unified script via --tool blurx|starx|noisex:
-   python siril_plugins/SC_Astro_Studio.py --tool noisex --input OIII_starless.fit --output OIII_clean.fit --filter-override OIII --denoise 0.90 --detail 0.23
+   python SC_Astro_plugins/SC_Astro_Studio.py --tool noisex --input OIII_starless.fit --output OIII_clean.fit --filter-override OIII --denoise 0.90 --detail 0.23
    ```
 
 ---

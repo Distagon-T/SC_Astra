@@ -141,5 +141,5 @@ High-level API called by Siril plugins, CLI scripts, and test suites:
 
 ---
 
-## 4. Siril 1.4.6 Plugin (`E:\myAstraAddon\siril_plugins\`)
+## 4. Siril 1.4.6 Plugin (`E:\myAstraAddon\SC_Astro_plugins\`)
 - `SC_Astro_Studio.py` (Unified single-entry 5-tab workstation + `--tool` CLI & batch runner)
